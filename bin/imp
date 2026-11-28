@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""imp: control omarchy-imp, the sarcastic familiar in your bar. Stdlib only."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+VERSION = "0.1.0"
+UNIT = "imp.service"
+HOME = Path.home()
+
+
+def _dir(env, xdg, fallback):
+    if os.environ.get(env):
+        return Path(os.path.expanduser(os.environ[env]))
+    return Path(os.environ.get(xdg) or HOME / fallback) / "omarchy-imp"
+
+
+CONF_DIR = _dir("IMP_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")
+CACHE_DIR = _dir("IMP_CACHE_DIR", "XDG_CACHE_HOME", ".cache")
+PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("IMP_PLUGIN_DIR") or HOME / ".config/omarchy/plugins/imp"))
+SHELL_JSON = HOME / ".config/omarchy/shell.json"
+OLLAMA = os.environ.get("IMP_OLLAMA", "http://127.0.0.1:11434").rstrip("/")
+# When run from a git checkout, the repo's config/ holds the templates too.
+REPO_CONFIG = Path(os.path.realpath(__file__)).parent.parent / "config"
+
+
+def systemctl(*args):
+    if not shutil.which("systemctl"):
+        return 1, ""
+    p = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+    return p.returncode, p.stdout.strip()
+
+
+def state():
+    try:
+        return json.loads((CACHE_DIR / "state.json").read_text())
+    except Exception:
+        return {}
+
+
+def configured_model():
+    try:
+        import tomllib
+        with open(CONF_DIR / "config.toml", "rb") as f:
+            m = tomllib.load(f).get("model")
+        if m:
+            return str(m)
+    except Exception:
+        pass
+    return os.environ.get("IMP_MODEL") or "gemma3:12b"
+
+
+def touch(name):
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    (CACHE_DIR / name).touch()
+
+
+def template(rel):
+    """A template from the config dir (copied there by install.sh) or the repo checkout."""
+    for base in (CONF_DIR, REPO_CONFIG):
+        p = base / rel
+        if p.is_file():
+            return p
+    return None
+
+
+# ------------------------------------------------------------- commands
+
+def cmd_status(_):
+    _, active = systemctl("is-active", UNIT)
+    s = state()
+    muted = (CACHE_DIR / "muted").exists()
+    at = s.get("at") or 0
+    ago = f" ({int((time.time() - at) / 60)} min ago)" if at else ""
+    print(f"service:    {active or 'unknown (no systemctl?)'}")
+    print(f"line:       {s.get('line') or '-'}{ago}")
+    print(f"mode:       {s.get('mode') or '-'}")
+    print(f"status:     {s.get('status') or '-'}")
+    print(f"muted:      {'yes' if muted else 'no'}")
+    print(f"model:      {s.get('model') or configured_model()}")
+    print(f"config dir: {CONF_DIR}")
+    print(f"cache dir:  {CACHE_DIR}")
+    return 0
+
+
+def cmd_poke(_):
+    touch("poke")
+    print("poked; a new line arrives within ~10 s (if the service is running)")
+    return 0
+
+
+def cmd_mute(_):
+    touch("muted")
+    print("muted")
+    return 0
+
+
+def cmd_unmute(_):
+    (CACHE_DIR / "muted").unlink(missing_ok=True)
+    print("unmuted")
+    return 0
+
+
+def cmd_like(_):
+    touch("like")
+    print("liked the current line (goes to liked.md)")
+    return 0
+
+
+def cmd_dislike(_):
+    touch("dislike")
+    print("disliked the current line (goes to disliked.md, a new line replaces it)")
+    return 0
+
+
+def cmd_logs(_):
+    if not shutil.which("journalctl"):
+        print("journalctl not found", file=sys.stderr)
+        return 1
+    os.execvp("journalctl", ["journalctl", "--user", "-u", "imp", "-f"])
+    return 0
+
+
+def cmd_restart(_):
+    rc, _ = systemctl("restart", UNIT)
+    print("restarted" if rc == 0 else f"could not restart {UNIT} (is it installed?)")
+    return rc
+
+
+def cmd_config(_):
+    print(CONF_DIR)
+    if os.environ.get("EDITOR"):
+        print(f"edit with: $EDITOR {CONF_DIR}/config.toml", file=sys.stderr)
+    return 0
+
+
+def cmd_refresh_prompt(_):
+    p = template("refresh-prompt.md")
+    if not p:
+        print("refresh-prompt.md not found (run install.sh, or see REFRESH.md)", file=sys.stderr)
+        return 1
+    sys.stdout.write(p.read_text())
+    return 0
+
+
+def cmd_init(_):
+    """Create about.md and context/*.md from the examples, only where missing."""
+    created, kept = [], []
+    pairs = [("about.example.md", "about.md")]
+    for base in (CONF_DIR, REPO_CONFIG):
+        ctx = base / "context"
+        if ctx.is_dir():
+            for p in sorted(ctx.glob("*.example.md")):
+                name = p.name.replace(".example.md", ".md")
+                pair = (f"context/{p.name}", f"context/{name}")
+                if pair not in pairs:
+                    pairs.append(pair)
+    for src_rel, dst_rel in pairs:
+        src, dst = template(src_rel), CONF_DIR / dst_rel
+        if not src:
+            continue
+        if dst.exists():
+            kept.append(dst_rel)
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        created.append(dst_rel)
+    for f in created:
+        print(f"created  {CONF_DIR / f}")
+    for f in kept:
+        print(f"kept     {CONF_DIR / f} (already exists)")
+    if not created and not kept:
+        print("no templates found (run install.sh first)", file=sys.stderr)
+        return 1
+    if created:
+        print("\nThese contain placeholders (\"Your name\", \"Project X\"). Edit them, or delete the ones "
+              "you don't want: the imp works fine without them.")
+    return 0
+
+
+def _ok(msg):
+    print(f"OK    {msg}")
+
+
+def _warn(msg):
+    print(f"WARN  {msg}")
+
+
+def _info(msg):
+    print(f"INFO  {msg}")
+
+
+def cmd_doctor(_):
+    v = sys.version_info
+    (_ok if v >= (3, 11) else _warn)(f"python {v.major}.{v.minor} (3.11+ needed for tomllib)")
+    if Path("/usr/bin/python3").exists():
+        _ok("/usr/bin/python3 exists (used by the service)")
+    else:
+        _warn("/usr/bin/python3 missing; edit ExecStart in the unit")
+    (_ok if shutil.which("ollama") else _warn)("ollama binary" + ("" if shutil.which("ollama") else " not found"))
+    model = configured_model()
+    try:
+        with urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=3) as r:
+            tags = json.loads(r.read(1 << 20)).get("models") or []
+        _ok(f"ollama server answers at {OLLAMA}")
+        want = model if ":" in model else model + ":latest"
+        names = {m.get("name") for m in tags} | {m.get("model") for m in tags}
+        if want in names:
+            _ok(f"model {model} is installed")
+        else:
+            _warn(f"model {model} not installed: ollama pull {model}")
+    except Exception:
+        _warn(f"ollama server not reachable at {OLLAMA} (systemctl enable --now ollama?)")
+    if (CONF_DIR / "config.toml").exists():
+        try:
+            import tomllib
+            with open(CONF_DIR / "config.toml", "rb") as f:
+                tomllib.load(f)
+            _ok(f"config {CONF_DIR / 'config.toml'}")
+        except Exception as e:
+            _warn(f"config.toml does not parse: {e}")
+    else:
+        _warn(f"no {CONF_DIR / 'config.toml'} (defaults are used)")
+    if (CONF_DIR / "about.md").exists():
+        _ok("about.md present")
+    else:
+        _info("no about.md yet: `imp init` creates one from the example")
+    for tool, why in (("hyprctl", "window titles / focused app"),
+                      ("pactl", "audio playing counts as presence"),
+                      ("busctl", "MPRIS players count as presence"),
+                      ("nvidia-smi", "GPU stats (optional; other GPUs are skipped)"),
+                      ("checkupdates", "pending package updates (optional)")):
+        if shutil.which(tool):
+            _ok(f"{tool} ({why})")
+        else:
+            _warn(f"{tool} not found: {why} disabled")
+    if (PLUGIN_DIR / "manifest.json").exists() and (PLUGIN_DIR / "imp.py").exists():
+        _ok(f"plugin installed in {PLUGIN_DIR}")
+    else:
+        _warn(f"plugin not found in {PLUGIN_DIR} (run install.sh)")
+    try:
+        layout = json.loads(SHELL_JSON.read_text()).get("bar", {}).get("layout", {})
+        placed = any((e == "imp" or (isinstance(e, dict) and e.get("id") == "imp"))
+                     for sec in layout.values() if isinstance(sec, list) for e in sec)
+        if placed:
+            _ok("widget is in the bar layout")
+        else:
+            _warn("widget not in the bar layout (./install.sh --add-widget, or add it in the bar settings)")
+    except Exception:
+        _warn(f"could not read {SHELL_JSON} to check the bar layout")
+    rc, enabled = systemctl("is-enabled", UNIT)
+    (_ok if rc == 0 else _warn)(f"{UNIT} {enabled or 'not installed'}")
+    rc, active = systemctl("is-active", UNIT)
+    (_ok if rc == 0 else _warn)(f"{UNIT} {active or 'not running'}")
+    st = state().get("status")
+    if st:
+        (_ok if st == "ok" else _warn)(f"service status: {st}")
+    rc, _ = systemctl("is-active", "imp-familiar.service")
+    if rc == 0:
+        _warn("imp-familiar.service is also running; two instances will duplicate lines")
+    return 0
+
+
+def cmd_version(_):
+    print(f"omarchy-imp {VERSION}")
+    return 0
+
+
+COMMANDS = {
+    "status": (cmd_status, "service state, current line, mode, status, model, config dir"),
+    "poke": (cmd_poke, "ask for a new line now"),
+    "mute": (cmd_mute, "silence the imp (no Ollama calls)"),
+    "unmute": (cmd_unmute, "let it talk again"),
+    "like": (cmd_like, "like the current line (liked.md, used as examples)"),
+    "dislike": (cmd_dislike, "never again (disliked.md) and replace the line"),
+    "logs": (cmd_logs, "follow the service journal"),
+    "restart": (cmd_restart, "restart imp.service"),
+    "config": (cmd_config, "print the config dir"),
+    "doctor": (cmd_doctor, "check Ollama, the model, tools, widget and service"),
+    "refresh-prompt": (cmd_refresh_prompt, "print the frontier-model refresh prompt (REFRESH.md)"),
+    "init": (cmd_init, "create about.md and context/*.md from the examples, if missing"),
+    "version": (cmd_version, "print the version"),
+}
+
+
+def cmd_help(_=None):
+    print("usage: imp <command>\n\ncommands:")
+    for name, (_, desc) in COMMANDS.items():
+        print(f"  {name:<15} {desc}")
+    print(f"  {'help':<15} this help")
+    print(f"\nconfig: {CONF_DIR}\ncache:  {CACHE_DIR}")
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("help", "-h", "--help"):
+        return cmd_help()
+    if argv[0] in ("-V", "--version"):
+        return cmd_version(None)
+    cmd = COMMANDS.get(argv[0])
+    if not cmd:
+        print(f"imp: unknown command '{argv[0]}' (try: imp help)", file=sys.stderr)
+        return 2
+    return cmd[0](argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

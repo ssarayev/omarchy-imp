@@ -1,0 +1,33 @@
+# Personal files: never commit these. Covered both under config/ and at the
+# repo root, in case the config dir is symlinked into a checkout.
+/about.md
+/config.toml
+/liked.md
+/disliked.md
+/context/*.md
+!/context/*.example.md
+config/about.md
+config/config.toml
+config/liked.md
+config/disliked.md
+config/context/*.md
+!config/context/*.example.md
+
+# Runtime state (cache dir contents)
+state.json
+day-*.json
+*.tmp
+self-refresh-at
+/poke
+/muted
+/idle
+/like
+/dislike
+
+# Python, backups, secrets, logs
+__pycache__/
+*.pyc
+*.bak
+*.bak.*
+.env
+*.log

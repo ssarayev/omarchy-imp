@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "imp",
+  "name": "Imp",
+  "version": "0.1.0",
+  "author": "ssarayev",
+  "license": "MIT",
+  "description": "A small sarcastic familiar that lives in the bar and passively comments on what's going on, using a local Ollama model.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Imp",
+    "description": "One dry line about your desktop, from a local model. Click for a new line, middle-click to like, shift-click to never see it again, right-click to mute.",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "maxWidth": 640,
+      "screen": "",
+      "pillOpacity": 0.78,
+      "idleSeconds": 300
+    }
+  }
+}

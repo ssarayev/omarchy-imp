@@ -1,0 +1,54 @@
+# omarchy-imp configuration. Copy to ~/.config/omarchy-imp/config.toml
+# (install.sh does this once; it never overwrites your copy).
+# Changes are picked up within ~10 seconds, no restart needed.
+#
+# Presence and the GPU:
+#   You count as present if you used the keyboard/mouse in the last few minutes
+#   (the bar widget reports idleness) OR audio/video is actually playing.
+#   While away (idle and nothing playing), muted, or in quiet hours the imp makes
+#   NO Ollama calls and unloads the model once, so the VRAM is free.
+#   Clicking the widget (a poke) always forces one line.
+
+# Any local Ollama model. Takes precedence over the IMP_MODEL env var.
+# Good starting points: gemma3:12b, gemma4:12b, qwen3:8b, qwen3:14b.
+model = "gemma3:12b"
+
+# Seconds between attempts while you're present. An attempt may end in silence
+# if no candidate is good enough. Coming back from a break can trigger a line sooner.
+gap_seconds = 60
+
+# Quiet hours (local time, 0-23): no automatic lines from quiet_start until quiet_end.
+# Set both to the same value to disable.
+quiet_start = 2
+quiet_end = 8
+
+# Candidates per attempt (1-8). With 2+, the model judges them and picks the best,
+# or stays silent if none is worth saying. More = better lines, more GPU time.
+candidates = 2
+
+[modes]
+# Relative weights for the kind of line. 0 disables a kind.
+roast = 35      # about what you're doing right now / today
+tangent = 25    # a true, surprising fact connected to something on screen or in context/fresh.md
+lore = 20       # the imp's own life in the bar (uses context/lore.md)
+callback = 10   # running jokes and earlier events (uses context/jokes.md)
+nudge = 10      # a dry but useful nudge: late night, long stretch, updates piling up
+
+[signals]
+# What the imp may look at. Everything stays on this machine.
+music = true            # "Song • Artist" browser/player titles
+git_commits = true      # today's commit messages in repos you open in a terminal
+browser_titles = true   # titles of open browser tabs/windows
+obsidian_notes = false  # titles of notes edited today (needs obsidian_vault)
+obsidian_vault = ""     # e.g. "~/Documents/Notes"
+extra_repos = []        # repos to always check for today's commits, e.g. ["~/dotfiles"]
+system_stats = true     # CPU/RAM/GPU usage, described in words (GPU needs nvidia-smi)
+
+[refresh]
+# Self-refresh: once every self_refresh_hours (while present, not muted, outside
+# quiet hours) ask the local model for 4-6 tangent seeds based on about.md,
+# context/interests.md and context/projects.md, written to context/self-fresh.md.
+# Local models can state wrong "facts"; a frontier-model refresh (REFRESH.md) is
+# better for that. Off by default.
+self_refresh = false
+self_refresh_hours = 24
