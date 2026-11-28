@@ -6,8 +6,7 @@
 
 **A kind, useful local-LLM familiar for your Omarchy / Hyprland bar.**
 
-<!-- screenshot -->
-*Screenshot: coming soon (`assets/screenshot.png`): a small pill in the bar reading "GPU at 85%, 72C. Plenty of headroom left."*
+<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;Take a short stretch.&quot;" width="606"></p>
 
 The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
 helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
@@ -307,13 +306,13 @@ Done in 0.2.0 (see [CHANGELOG.md](CHANGELOG.md)):
 - [x] More candidates scored by a judge, silence instead of weak lines, topic memory
 - [x] Privacy-aware logging and an explicit privacy note
 - [x] Documented config defaults, `imp doctor` health checks, journald priorities
-- [x] Version in one place, a changelog, a logo, CI running `tests/smoke.sh`
+- [x] Version in one place, a changelog, a logo, a screenshot, CI running `tests/smoke.sh`
 
 Still to do:
 
 - [ ] AUR package
 - [ ] Tagged release on GitHub
-- [ ] Screenshot and demo GIF
+- [ ] Demo GIF
 - [ ] Persona packs (alternative personas to choose from)
 - [ ] Support for other bars and compositors (e.g. Waybar, other Wayland compositors)
 
