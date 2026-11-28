@@ -72,7 +72,10 @@ pass "imp init (copies only if missing)"
 
 python3 -I "$REPO/bin/imp" refresh-prompt | grep -q 'Never touch'
 python3 -I "$REPO/bin/imp" help | grep -q doctor
-pass "imp refresh-prompt / help"
+python3 -I "$REPO/bin/imp" new >/dev/null
+[[ -f $IMP_CACHE_DIR/poke ]]
+rm -f "$IMP_CACHE_DIR/poke"
+pass "imp refresh-prompt / help / new (alias of poke)"
 
 # REFRESH.md must contain the exact prompt from config/refresh-prompt.md
 python3 - "$REPO" <<'PY'

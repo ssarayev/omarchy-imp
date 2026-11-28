@@ -384,16 +384,24 @@ def doc_sensors(d, mod):
     if mod is None:
         d.warn("temperature sensors not checked (service imp.py not found)")
         return
-    t = mod.temperatures()
-    has_gpu = shutil.which("nvidia-smi")
+    # Prefer nvidia-smi the same way imp.py does (system_stats -> gpu_temp).
+    st = None
+    try:
+        st = mod.system_stats()
+    except Exception:
+        st = None
+    t = mod.temperatures(st)
+    nvidia = ((st or {}).get("gpu") or {}).get("temp")
     if t["cpu"] is not None:
         d.ok(f"CPU temperature readable: {t['cpu']}C")
     else:
         d.warn(f"no CPU temperature in {mod.HWMON} (cpu_temp_c alerts won't fire)")
-    if t["gpu"] is not None:
+    if nvidia is not None:
+        d.ok(f"GPU temperature readable: {round(nvidia)}C (nvidia-smi)")
+    elif t["gpu"] is not None:
         d.ok(f"GPU temperature readable: {t['gpu']}C (amdgpu hwmon)")
-    elif has_gpu:
-        d.ok("GPU temperature via nvidia-smi")
+    elif shutil.which("nvidia-smi"):
+        d.warn("nvidia-smi found but GPU temperature unreadable: gpu_temp_c alerts won't fire")
     else:
         d.warn("no GPU temperature (no nvidia-smi, no amdgpu hwmon): gpu_temp_c alerts won't fire")
 
@@ -548,6 +556,7 @@ def cmd_version(_):
 COMMANDS = {
     "status": (cmd_status, "service state, current line, mode, status, model, config dir"),
     "poke": (cmd_poke, "ask for a new line now"),
+    "new": (cmd_poke, "same as poke"),
     "mute": (cmd_mute, "silence the imp (no Ollama calls); `mute 1h`, `mute 30m`, `mute 45` for a while"),
     "unmute": (cmd_unmute, "let it talk again"),
     "like": (cmd_like, "like the current line (liked.md, used as examples)"),

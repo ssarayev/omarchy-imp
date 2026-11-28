@@ -124,7 +124,7 @@ The menu shows the full current line and how long ago it was said, plus:
 | Mute 1h / Unmute | silence the imp for an hour, or lift any mute |
 | Tell me more | a 2-4 sentence explanation of the line from the local model, shown in the menu |
 
-The same from a terminal: `imp poke`, `imp like`, `imp dislike`, `imp more`, `imp mute`,
+The same from a terminal: `imp poke` (or `imp new`), `imp like`, `imp dislike`, `imp more`, `imp mute`,
 `imp mute 1h` (also `30m`, `1h30m`, or plain minutes: `imp mute 45`), `imp unmute`,
 plus `imp status`, `imp logs`, `imp restart`, `imp doctor`, `imp help`.
 

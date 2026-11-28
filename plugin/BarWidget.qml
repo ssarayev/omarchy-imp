@@ -54,7 +54,21 @@ BarWidget {
   // contains this text (case-insensitive), e.g. "DP-1" or a monitor model.
   // "" (the default) = every screen. Matching the model survives port changes.
   readonly property string screenMatch: String(setting("screen", ""))
-  readonly property var myScreen: root.QsWindow.window ? root.QsWindow.window.screen : null
+  // QsWindow.window isn't always notified when the widget lands in its bar window,
+  // so poll briefly until it resolves (and keep re-checking slowly for moves).
+  property var myScreen: null
+  function resolveScreen() {
+    var w = root.QsWindow.window
+    var s = w ? w.screen : null
+    if (s !== myScreen) myScreen = s
+  }
+  Timer {
+    interval: root.myScreen ? 5000 : 250
+    running: root.screenMatch !== ""
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.resolveScreen()
+  }
   readonly property bool onWantedScreen: {
     if (screenMatch === "") return true
     if (!myScreen) return false

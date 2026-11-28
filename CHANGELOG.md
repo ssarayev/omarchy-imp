@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- The bar widget now polls until it can resolve its screen, so the `screen` setting works
+  reliably on multi-monitor setups (Quickshell does not always notify when `QsWindow.window`
+  is set).
+- `imp doctor` reports the GPU temperature from nvidia-smi when that works, and only falls
+  back to amdgpu hwmon otherwise, with the source labeled correctly.
+- `imp new` is accepted as an alias of `imp poke` (the click menu's "New line" already
+  called poke).
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
