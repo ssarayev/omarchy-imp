@@ -16,6 +16,7 @@ config/context/*.md
 # Runtime state (cache dir contents)
 state.json
 day-*.json
+topics.json
 *.tmp
 self-refresh-at
 /poke

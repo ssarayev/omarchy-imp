@@ -30,7 +30,9 @@ Files named *.example.md are templates and are ignored.
 Runtime files in ~/.cache/omarchy-imp/ (IMP_CACHE_DIR, or $XDG_CACHE_HOME/omarchy-imp):
   state.json      latest line + history + flags (present, quiet, muted,
                   muted_until, status, more); the widget reads it
-  day-*.json      the day log (kept for 7 days)
+  day-*.json      the day log (kept for 7 days): app classes, project names,
+                  songs (if the music signal is on), breaks; never window titles
+  topics.json     keywords of recently shown lines (6 h, topic_memory entries)
   poke            touch for a new line now
   more            touch to ask for a longer explanation of the current line
   muted           while it exists, the imp stays silent; empty = until unmuted,
@@ -39,6 +41,10 @@ Runtime files in ~/.cache/omarchy-imp/ (IMP_CACHE_DIR, or $XDG_CACHE_HOME/omarch
                   if nothing is playing either)
   like / dislike  written by the widget to rate the current line
   self-refresh-at timestamp of the last self-refresh (if enabled)
+
+Privacy: window, tab and terminal titles only go into prompts for the local
+model. The journal gets app classes, project names, modes and generated lines;
+titles and prompts only with debug on (`debug = true`, IMP_DEBUG=1) or --dry-run.
 
 Usage: imp.py [--dry-run | --once | --version]
 """
@@ -94,14 +100,24 @@ BACKOFF_MAX = 10 * 60     # longest wait between retries while Ollama is failing
 MORE_EVERY = 20           # "tell me more" at most this often (seconds)
 MORE_LEN = 700            # longest "tell me more" answer kept
 
+TOPICS_FILE = OUT_DIR / "topics.json"
+TOPIC_TTL = 6 * 3600      # remembered topics expire after this long
+TEMP_HYSTERESIS = 5       # a temperature alarm re-arms once it is this many C below the threshold
+TRIGGER_COOLDOWN = 15 * 60  # at most one mention per trigger kind in this window
+HWMON = Path(os.environ.get("IMP_HWMON_DIR") or "/sys/class/hwmon")
+
+# Must agree with config/config.example.toml (tests/smoke.sh compares them).
 DEFAULTS = {
     "model": os.environ.get("IMP_MODEL") or "gemma3:12b",
     "gap_seconds": 60,
-    "quiet_start": 2, "quiet_end": 8, "candidates": 2,
+    "quiet_start": 2, "quiet_end": 8,
+    "candidates": 4, "min_score": 6, "topic_memory": 15,
+    "debug": False,
     "modes": {"tangent": 35, "lore": 20, "nudge": 20, "status": 15, "callback": 10},
     "signals": {"music": True, "git_commits": True, "browser_titles": True,
                 "obsidian_notes": False, "obsidian_vault": "",
                 "extra_repos": [], "system_stats": True},
+    "triggers": {"focus_change": True, "cpu_temp_c": 90, "gpu_temp_c": 83, "build_errors": True},
     "refresh": {"self_refresh": False, "self_refresh_hours": 24},
 }
 
@@ -151,9 +167,49 @@ def write_json(path, data):
     tmp.replace(path)
 
 
-def say(msg):
-    """One line to the journal (journalctl --user -u imp)."""
-    print(f"imp: {msg}", flush=True)
+PRIORITY = {"debug": 7, "info": 6, "warning": 4, "err": 3}
+_log = {"debug": False}
+
+
+def _stdout_is_journal():
+    """True when stdout is the journald stream systemd gave us (JOURNAL_STREAM
+    matches stdout's device:inode), so a terminal that merely inherited the
+    variable (e.g. under uwsm) still gets plain text. IMP_LOG_PREFIX=1 forces it."""
+    if os.environ.get("IMP_LOG_PREFIX") == "1":
+        return True
+    try:
+        dev, ino = (int(x) for x in os.environ.get("JOURNAL_STREAM", "").split(":"))
+        st = os.fstat(sys.stdout.fileno())
+        return (st.st_dev, st.st_ino) == (dev, ino)
+    except Exception:
+        return False
+
+
+JOURNAL = _stdout_is_journal()
+
+
+def debug_enabled(cfg=None):
+    return os.environ.get("IMP_DEBUG") == "1" or bool(cfg and cfg.get("debug") is True)
+
+
+def say(msg, level="info"):
+    """Log to stdout; journald picks it up (journalctl --user -u imp). Under
+    systemd every line gets an sd-daemon priority prefix (<7> debug, <6> info,
+    <4> warning, <3> err), so `journalctl --user -u imp -p warning` works.
+    Debug lines are dropped unless debug is on.
+    Privacy: at info level and above log only app classes, project names, modes
+    and generated lines; window/tab/terminal titles and prompts go to "debug"."""
+    if level == "debug" and not _log["debug"]:
+        return
+    for line in str(msg).splitlines() or [""]:
+        if JOURNAL:
+            print(f"<{PRIORITY.get(level, 6)}>{line}", flush=True)
+        else:
+            print(f"imp: {line}" if level == "info" else f"imp: [{level}] {line}", flush=True)
+
+
+def dbg(msg):
+    say(msg, "debug")
 
 
 def run(cmd, timeout=2, env=None):
@@ -198,7 +254,7 @@ def config():
     except FileNotFoundError:
         user = {}
     except Exception as e:
-        _note_once("config", f"config.toml unreadable ({type(e).__name__}: {e}), using defaults")
+        _note_once("config", f"config.toml unreadable ({type(e).__name__}: {e}), using defaults", "warning")
         user = {}
     for k, v in user.items():
         if isinstance(v, dict) and isinstance(cfg.get(k), dict):
@@ -209,17 +265,35 @@ def config():
         cfg["gap_seconds"] = max(TICK, float(cfg["gap_seconds"]))
     except (TypeError, ValueError):
         cfg["gap_seconds"] = DEFAULTS["gap_seconds"]
+    cfg["candidates"] = cfg_num(cfg, "candidates", 1, 8)
+    cfg["min_score"] = cfg_num(cfg, "min_score", 0, 10)
+    cfg["topic_memory"] = cfg_num(cfg, "topic_memory", 0, 100)
+    if not isinstance(cfg.get("triggers"), dict):
+        cfg["triggers"] = dict(DEFAULTS["triggers"])
+    for k in ("cpu_temp_c", "gpu_temp_c"):
+        cfg["triggers"][k] = cfg_num(cfg["triggers"], k, 0, 150, DEFAULTS["triggers"][k])
     return cfg
+
+
+def cfg_num(table, key, lo, hi, default=None):
+    """An integer setting clamped to [lo, hi]; the default if it isn't a number."""
+    try:
+        v = table[key]
+        if isinstance(v, bool):
+            raise TypeError
+        return int(max(lo, min(hi, float(v))))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return DEFAULTS[key] if default is None else default
 
 
 _noted = {}
 
 
-def _note_once(key, msg):
+def _note_once(key, msg, level="info"):
     """Journal a message only when it changes for this key."""
     if _noted.get(key) != msg:
         _noted[key] = msg
-        say(msg)
+        say(msg, level)
 
 
 def part_of_day(h):
@@ -315,14 +389,60 @@ BORING_TITLES = re.compile(r"^(new tab|untitled|loading.*|about:blank|spotify|yo
                            r"gmail|inbox.*|claude|chatgpt|github)$", re.I)
 
 
+def git_top(path):
+    """The nearest directory at or above `path` that has a .git (dir or file). No subprocess."""
+    try:
+        p = Path(path).resolve()
+    except (OSError, RuntimeError):
+        return None
+    for d in (p, *p.parents):
+        if (d / ".git").exists():
+            return d
+    return None
+
+
+def git_dir(top):
+    """The real git dir for a checkout: .git itself, or where a `gitdir: ...`
+    file points (worktrees, submodules)."""
+    g = Path(top) / ".git"
+    if g.is_dir():
+        return g
+    try:
+        text = g.read_text(errors="replace")[:4096].strip()
+    except OSError:
+        return None
+    m = re.match(r"gitdir:\s*(.+)", text)
+    if not m:
+        return None
+    d = Path(m.group(1).strip())
+    d = d if d.is_absolute() else Path(top) / d
+    return d if d.is_dir() else None
+
+
+def git_branch(top):
+    """Branch name from HEAD, "detached at abc1234" for a detached HEAD, "" if unknown."""
+    gd = git_dir(top)
+    if not gd:
+        return ""
+    try:
+        head = (gd / "HEAD").read_text(errors="replace")[:512].strip()
+    except OSError:
+        return ""
+    if head.startswith("ref:"):
+        return short(head[4:].strip().removeprefix("refs/heads/"), 60)
+    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head):
+        return f"detached at {head[:7]}"
+    return ""
+
+
 def git_project(path):
+    """(project name, branch, top dir) for a directory inside a git checkout."""
     if not path or not os.path.isdir(path):
         return "", "", ""
-    top = run(["git", "-C", path, "rev-parse", "--show-toplevel"]).strip()
+    top = git_top(path)
     if not top:
         return "", "", ""
-    branch = run(["git", "-C", path, "branch", "--show-current"]).strip()
-    return short(os.path.basename(top), 40), short(branch, 40), top
+    return short(top.name, 40), git_branch(top), str(top)
 
 
 def terminal_dir(title):
@@ -557,6 +677,74 @@ def system_stats():
             "top": top, "top_pct": top_pct, "gpu": gpu()}
 
 
+# temperatures (sysfs only, no subprocess)
+
+CPU_SENSORS = ("k10temp", "zenpower", "coretemp", "cpu_thermal", "cpu-thermal", "soc_thermal", "x86_pkg_temp")
+
+
+def hwmon_sensors(root=None):
+    """[(chip name, {label or tempN: degrees C})] from /sys/class/hwmon (IMP_HWMON_DIR for tests)."""
+    out = []
+    try:
+        dirs = sorted((root or HWMON).iterdir())[:48]
+    except OSError:
+        return out
+    for d in dirs:
+        try:
+            name = (d / "name").read_text(errors="replace").strip()[:40]
+        except OSError:
+            continue
+        temps = {}
+        for f in sorted(d.glob("temp*_input"))[:32]:
+            idx = f.name[:-len("_input")]
+            try:
+                v = int(f.read_text().strip()) / 1000
+            except (OSError, ValueError):
+                continue
+            if not 0 < v < 150:      # missing / bogus sensor readings
+                continue
+            try:
+                label = (d / f"{idx}_label").read_text(errors="replace").strip()[:40]
+            except OSError:
+                label = ""
+            temps[label or idx] = v
+        if temps:
+            out.append((name, temps))
+    return out
+
+
+def cpu_temp(sensors):
+    """k10temp/zenpower Tctl or Tdie, coretemp "Package id N", else the hottest
+    reading of a CPU-looking chip. None if there's nothing."""
+    for name, temps in sensors:
+        if name in ("k10temp", "zenpower"):
+            for label in ("Tctl", "Tdie"):
+                if label in temps:
+                    return round(temps[label])
+        if name == "coretemp":
+            pkg = [v for k, v in temps.items() if k.lower().startswith("package")]
+            if pkg:
+                return round(max(pkg))
+    cpuish = [max(t.values()) for n, t in sensors if n in CPU_SENSORS or "cpu" in n.lower()]
+    return round(max(cpuish)) if cpuish else None
+
+
+def gpu_temp(sensors, st=None):
+    """nvidia-smi's reading when system_stats has one, else amdgpu's "edge" sensor."""
+    g = (st or {}).get("gpu") or {}
+    if g.get("temp") is not None:
+        return round(g["temp"])
+    for name, temps in sensors:
+        if name == "amdgpu":
+            return round(temps.get("edge", max(temps.values())))
+    return None
+
+
+def temperatures(st=None, root=None):
+    sensors = hwmon_sensors(root)
+    return {"cpu": cpu_temp(sensors), "gpu": gpu_temp(sensors, st)}
+
+
 def snapshot(cfg, log):
     sig = cfg["signals"]
     now = datetime.now()
@@ -572,6 +760,14 @@ def snapshot(cfg, log):
     except Exception:
         load = 0.0
     present, why = presence()
+    st = system_stats() if sig.get("system_stats", True) else None
+    trig = cfg.get("triggers") or {}
+    temps = (temperatures(st) if trig.get("cpu_temp_c") or trig.get("gpu_temp_c")
+             or st is not None else {"cpu": None, "gpu": None})
+    if st is not None:
+        st["cpu_temp"] = temps["cpu"]
+        if not st.get("gpu"):
+            st["gpu_temp"] = temps["gpu"]     # e.g. amdgpu, which has no nvidia-smi stats
     return {
         "time": now.strftime("%A %H:%M"), "hour": now.hour,
         "part_of_day": part_of_day(now.hour),
@@ -579,7 +775,7 @@ def snapshot(cfg, log):
         **w,
         "agents": agent_limits(),
         "theme": theme(), "load": load, "uptime_days": uptime_days(),
-        "sys": system_stats() if sig.get("system_stats", True) else None,
+        "sys": st, "temps": temps,
         **slow_signals(sig, repos),
     }
 
@@ -587,6 +783,13 @@ def snapshot(cfg, log):
 # ------------------------------------------------------------------ day log
 
 class DayLog:
+    """Per-day aggregates in day-YYYY-MM-DD.json, kept 7 days. Privacy: only app
+    classes, project names (and their repo paths, to read today's commits), song
+    names when the music signal is on, theme names and break lengths. Never
+    window, tab or terminal titles."""
+
+    PRIVATE_KEYS = ("pages",)    # stored by 0.1.0; scrubbed from old logs on load
+
     def __init__(self, readonly=False):
         self.day, self.d, self.readonly = "", {}, readonly
         self.load()
@@ -599,9 +802,12 @@ class DayLog:
         if today == self.day:
             return
         self.day = today
-        self.d = read_json(self.path(today)) or {}
+        d = read_json(self.path(today))
+        self.d = d if isinstance(d, dict) else {}
+        for k in self.PRIVATE_KEYS:
+            self.d.pop(k, None)
         for k, v in (("first_seen", ""), ("apps", {}), ("projects", {}), ("repo_paths", []),
-                     ("songs", {}), ("themes", []), ("away", []), ("pages", [])):
+                     ("songs", {}), ("themes", []), ("away", [])):
             self.d.setdefault(k, v)
         if self.readonly:
             return
@@ -609,6 +815,12 @@ class DayLog:
         for old in OUT_DIR.glob("day-*.json"):
             if old.stem < cutoff:
                 old.unlink(missing_ok=True)
+                continue
+            data = read_json(old)
+            if isinstance(data, dict) and any(k in data for k in self.PRIVATE_KEYS):
+                for k in self.PRIVATE_KEYS:
+                    data.pop(k, None)
+                write_json(old, data)
 
     def save(self):
         if not self.readonly:
@@ -627,9 +839,6 @@ class DayLog:
             self.d["projects"][f["project"]] = self.d["projects"].get(f["project"], 0) + dt
             if f["top"] and f["top"] not in self.d["repo_paths"]:
                 self.d["repo_paths"] = (self.d["repo_paths"] + [f["top"]])[-10:]
-        for p in s["pages"]:
-            if p not in self.d["pages"]:
-                self.d["pages"] = (self.d["pages"] + [p])[-15:]
 
     def song_started(self, song):
         key = f"{song['title']} — {song['artist']}"
@@ -665,6 +874,53 @@ def bucket(pct):
     return 0
 
 
+class Alarm:
+    """A threshold with hysteresis and a cooldown: fires once when the value
+    reaches the limit, re-arms only after it drops TEMP_HYSTERESIS below it, and
+    never fires twice within TRIGGER_COOLDOWN. A limit of 0 disables it."""
+
+    def __init__(self):
+        self.armed, self.last = True, -1e18
+
+    def check(self, value, limit, now):
+        if not limit or value is None:
+            return False
+        if value <= limit - TEMP_HYSTERESIS:
+            self.armed = True
+            return False
+        if value >= limit and self.armed and now - self.last >= TRIGGER_COOLDOWN:
+            self.armed, self.last = False, now
+            return True
+        return False
+
+
+BUILD_FAIL = re.compile(r"\b(error|errors|failed|failure)\b", re.I)
+
+# Reasons are (kind, text). Kinds that steer the next line's mode, strongest first.
+STEER = {"cpu_temp": "status", "gpu_temp": "status", "build": "nudge"}
+STEER_HINT = {
+    "status": "Make this line a calm status note about it with the exact number, optionally with a "
+              "gentle practical suggestion (airflow, a heavy job running). No alarm, no joke.",
+    "nudge": "Make this line a brief, kind, encouraging note about it. Never mock the failure, "
+             "don't quote the terminal, don't guess the cause.",
+}
+# Only the newest reason of these kinds is kept while waiting for the next attempt.
+LATEST_ONLY = {"focus", "cpu_temp", "gpu_temp", "build", "long_focus", "load"}
+
+
+def merge_reasons(pending, new, keep=8):
+    """Queue new reasons for the next attempt; never adds attempts by itself."""
+    for kind, text in new:
+        if kind in LATEST_ONLY:
+            pending = [r for r in pending if r[0] != kind]
+        pending = pending + [(kind, text)]
+    return pending[-keep:]
+
+
+def focus_label(app, project):
+    return f"{app} ({project} project)" if project else app
+
+
 class Watcher:
     def __init__(self, log):
         self.log = log
@@ -674,15 +930,54 @@ class Watcher:
         self.song_key = None
         self.seen_projects = set()
         self.seen_commits = None
+        self.focus_seen, self.focus_cand, self.focus_ticks = None, None, 0
+        self.cpu_alarm, self.gpu_alarm = Alarm(), Alarm()
+        self.build_at, self.build_title = -1e18, False
 
-    def events(self, cur):
+    def events(self, cur, cfg=None):
+        """[(kind, text)] of what changed since the last tick, and whether it's urgent."""
+        trig = (cfg or {}).get("triggers") or DEFAULTS["triggers"]
         ev, urgent = [], False
         prev, self.prev = self.prev, cur
+        now = time.time()
+        f = cur["focus"]
         if prev is None:
             self.seen_commits = set(cur["commits"])
+            self.focus_seen = (f["app"], f["project"])
             if not cur["present"]:
                 self.away_since = time.time()
-            return ["you just woke up in the bar"], False
+            return [("wake", "you just woke up in the bar")], False
+
+        # Focused app / project changed and stayed for 2 ticks (no alt-tab noise).
+        # Only the class and project name go into the reason, never the title.
+        fkey = (f["app"], f["project"])
+        if fkey != self.focus_seen and f["app"]:
+            self.focus_ticks = self.focus_ticks + 1 if fkey == self.focus_cand else 1
+            self.focus_cand = fkey
+            if self.focus_ticks >= 2:
+                old, self.focus_seen = self.focus_seen, fkey
+                dbg(f"focus: {focus_label(*fkey)} — {f['title']}")
+                if trig.get("focus_change", True) and old and old[0]:
+                    ev.append(("focus", f"the user switched from {focus_label(*old)} to "
+                                        f"{focus_label(*fkey)}; a line connected to it is welcome"))
+        else:
+            self.focus_cand, self.focus_ticks = None, 0
+
+        temps = cur.get("temps") or {}
+        if self.cpu_alarm.check(temps.get("cpu"), trig.get("cpu_temp_c"), now):
+            ev.append(("cpu_temp", f"the CPU just reached {temps['cpu']}C "
+                                   f"(above the {trig['cpu_temp_c']}C mark)"))
+        if self.gpu_alarm.check(temps.get("gpu"), trig.get("gpu_temp_c"), now):
+            ev.append(("gpu_temp", f"the GPU just reached {temps['gpu']}C "
+                                   f"(above the {trig['gpu_temp_c']}C mark)"))
+
+        # Cheap build-failure hint: the focused terminal's title says error/failed.
+        failing = (f["app"].lower() in TERMINALS and bool(BUILD_FAIL.search(f["title"] or "")))
+        if failing and not self.build_title and trig.get("build_errors", True) \
+                and now - self.build_at >= TRIGGER_COOLDOWN:
+            self.build_at = now
+            ev.append(("build", "a command or build in the focused terminal seems to have failed"))
+        self.build_title = failing
 
         # away = idle AND nothing playing; a hands-off film is not a break
         if not cur["present"] and prev["present"]:
@@ -692,7 +987,7 @@ class Watcher:
             self.away_since = None
             if away * 60 >= AWAY_NOTABLE:
                 self.log.d["away"].append(away)
-                ev.append(f"the user just came back after {away} minutes away")
+                ev.append(("came_back", f"the user just came back after {away} minutes away"))
                 urgent = True
 
         app = cur["focus"]["app"]
@@ -700,39 +995,39 @@ class Watcher:
             self.app, self.app_since, self.app_noted = app, time.time(), False
         elif app and not self.app_noted and time.time() - self.app_since > 90 * 60:
             self.app_noted = True
-            ev.append(f"{app} has been focused for over 90 minutes straight")
+            ev.append(("long_focus", f"{app} has been focused for over 90 minutes straight"))
 
         p_new = cur["focus"]["project"]
         if p_new and p_new != prev["focus"]["project"] and p_new not in self.seen_projects:
             self.seen_projects.add(p_new)
-            ev.append(f"the user just opened the {p_new} project")
+            ev.append(("project", f"the user just opened the {p_new} project"))
 
         new_commits = [c for c in cur["commits"] if c not in self.seen_commits]
         if new_commits:
             self.seen_commits |= set(new_commits)
-            ev.append(f"the user just committed: {new_commits[0]}")
+            ev.append(("commit", f"the user just committed: {new_commits[0]}"))
 
         song = cur["song"]
         key = f"{song['title']}|{song['artist']}" if song else None
         if key and key != self.song_key:
             plays = self.log.song_started(song)
             if plays in (3, 5, 8):
-                ev.append(f"'{song['title']}' by {song['artist']} just started again, play #{plays} today")
+                ev.append(("song", f"'{song['title']}' by {song['artist']} just started again, play #{plays} today"))
             elif self.song_key is None:
-                ev.append(f"music started: '{song['title']}' by {song['artist']}")
+                ev.append(("song", f"music started: '{song['title']}' by {song['artist']}"))
         self.song_key = key
 
         for name, a in cur["agents"].items():
             old = prev["agents"].get(name, {})
             b_new, b_old = bucket(a.get("pct")), bucket(old.get("pct"))
             if b_new is not None and b_old is not None and b_new > b_old and b_new >= 50:
-                ev.append(f"{name} usage just crossed {b_new}% of its {a['window']} limit")
+                ev.append(("agent", f"{name} usage just crossed {b_new}% of its {a['window']} limit"))
 
         if cur["theme"] and prev["theme"] and cur["theme"] != prev["theme"]:
             self.log.d["themes"].append(cur["theme"])
-            ev.append(f"the theme just changed from {prev['theme']} to {cur['theme']}")
+            ev.append(("theme", f"the theme just changed from {prev['theme']} to {cur['theme']}"))
         if cur["load"] >= 8 and prev["load"] < 8:
-            ev.append(f"the CPU load just spiked to {cur['load']}")
+            ev.append(("load", f"the CPU load just spiked to {cur['load']}"))
         return ev, urgent
 
 
@@ -760,6 +1055,9 @@ def describe_system(st):
             bit += ", mostly " + (mine_txt if top.lower().startswith("ollama") else f"from {top}")
             notable = notable or not top.lower().startswith("ollama")
         elif cpu >= 50:
+            notable = True
+        if (st.get("cpu_temp") or 0) >= 80:
+            bit += ", running hot"
             notable = True
         bits.append(bit)
     if st.get("ram_used") is not None and st.get("ram_total"):
@@ -794,8 +1092,11 @@ def status_facts(st):
     if not st:
         return ""
     bits = []
-    if st.get("cpu") is not None:
-        bits.append(f"CPU {round(st['cpu'])}%")
+    cpu = [f"{round(st['cpu'])}%"] if st.get("cpu") is not None else []
+    if st.get("cpu_temp") is not None:
+        cpu.append(f"{st['cpu_temp']}C")
+    if cpu:
+        bits.append("CPU " + ", ".join(cpu))
     if st.get("ram_used") is not None and st.get("ram_total"):
         bits.append(f"RAM {st['ram_used']:.1f} of {st['ram_total']:.1f} GB")
     g = st.get("gpu") or {}
@@ -806,6 +1107,8 @@ def status_facts(st):
         gb.append(f"{round(g['temp'])}C")
     if g.get("power") is not None:
         gb.append(f"{round(g['power'])} W")
+    if not gb and st.get("gpu_temp") is not None:
+        gb.append(f"{st['gpu_temp']}C")
     if gb:
         bits.append("GPU " + ", ".join(gb))
     if g.get("vram_used") is not None and g.get("vram_total"):
@@ -817,9 +1120,10 @@ def describe(s, log):
     f = s["focus"]
     lines = [f"Time: {s['time']} ({s['part_of_day']})"]
     if f["app"]:
-        focus = f"Focused window: {f['app']} — {f['title']}"
+        # The title goes to the local model only; it is never logged or stored.
+        focus = f"Focused window: {f['app']}" + (f" — {f['title']}" if f["title"] else "")
         if f["project"]:
-            focus += f" (git project {f['project']}, branch {f['branch'] or '?'})"
+            focus += f" (git project {f['project']}" + (f", on branch {f['branch']})" if f["branch"] else ")")
         lines.append(focus)
     if s["song"]:
         lines.append(f"Playing: '{s['song']['title']}' by {s['song']['artist']}")
@@ -972,7 +1276,7 @@ def unload(model):
         _post("/api/generate", {"model": model, "keep_alive": 0}, 15)
         return True
     except OllamaError as e:
-        say(f"unload failed: {e}")
+        say(f"unload failed: {e}", "warning")
         return False
 
 
@@ -996,9 +1300,89 @@ def words(s):
     return set(WORD.findall(s.lower()))
 
 
+def jaccard(a, b):
+    """|a & b| / |a | b| for two word sets (0 when either is empty)."""
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
 def similar(a, b):
-    wa, wb = words(a), words(b)
-    return bool(wa and wb) and len(wa & wb) / len(wa | wb) > 0.5
+    """Two lines share more than half of all their words."""
+    return jaccard(words(a), words(b)) > 0.5
+
+
+# ------------------------------------------------------------ topic memory
+
+STOPWORDS = frozenset("""
+a about above after again against all almost also always am among an and another any are around as at
+away back be because been before being below between both but by can could did do does doing done down
+during each either enough even ever every few for from further get gets getting give go goes going gone
+got had has have having he her here hers him his how however i if in into is it its itself just keep
+kind know last least less let like little lot made make makes many may me might more most much must my
+near need never new next no nor not now of off often old on once one only or other our out over own
+part per perhaps quite rather really right said same say says see seem seems she should since so some
+something still such sure take than that the their them then there these they thing things this those
+though through time to today too under until up upon us use used very want was way we well were what
+when where whether which while who whom whose why will with within without would yet you your yours
+long good bit day days found keeps fact facts yes others
+""".split())
+
+
+def keywords(text, n=6):
+    """A few content words of a line: lowercase, no stopwords, no numbers, no short words."""
+    out = []
+    for w in WORD.findall(str(text or "").lower()):
+        w = w.strip("'")
+        if w.endswith("'s"):
+            w = w[:-2]
+        if len(w) < 3 or w in STOPWORDS or any(c.isdigit() for c in w) or w in out:
+            continue
+        out.append(w)
+    return out[:n]
+
+
+def overlap(a, b):
+    """(shared keywords, share of the shorter list) for two keyword lists."""
+    a, b = set(a), set(b)
+    if not a or not b:
+        return 0, 0.0
+    inter = len(a & b)
+    return inter, inter / min(len(a), len(b))
+
+
+def topic_clash(kw, topics):
+    """True if keywords `kw` overlap strongly with a remembered topic:
+    at least 2 shared words that make up 40%+ of the shorter list."""
+    for t in topics:
+        inter, coeff = overlap(kw, t.get("k") or [])
+        if inter >= 2 and coeff >= 0.4:
+            return True
+    return False
+
+
+def load_topics(limit=None, now=None):
+    """Remembered topics (newest last), without expired or malformed entries."""
+    now = time.time() if now is None else now
+    data = read_json(TOPICS_FILE)
+    out = []
+    for t in data if isinstance(data, list) else []:
+        if isinstance(t, dict) and isinstance(t.get("k"), list) and (num(t.get("at")) or 0) > now - TOPIC_TTL:
+            out.append({"k": [str(w)[:30] for w in t["k"][:8]], "at": int(num(t["at"]))})
+    lim = DEFAULTS["topic_memory"] if limit is None else limit
+    return out[-lim:] if lim > 0 else []
+
+
+def remember_topic(line, mode, limit, now=None):
+    """Store the keywords of a shown line in topics.json. Status lines (system
+    numbers) aren't topics; topic_memory = 0 turns the memory off."""
+    if limit <= 0 or mode == "status":
+        return
+    kw = keywords(line)
+    if not kw:
+        return
+    now = time.time() if now is None else now
+    items = load_topics(limit, now) + [{"k": kw, "at": int(now)}]
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    write_json(TOPICS_FILE, items[-limit:])
 
 
 def acceptable(line, history, disliked):
@@ -1011,22 +1395,41 @@ def acceptable(line, history, disliked):
     return True
 
 
-def line_prompt(cfg, s, log, reasons, history):
+def norm_reasons(reasons):
+    """Reasons as (kind, text); plain strings are accepted too."""
+    return [r if isinstance(r, tuple) else ("event", str(r)) for r in reasons or []]
+
+
+def steer_of(reasons):
+    """(kind, text, mode) of the strongest steering reason, or None."""
+    for kind in STEER:
+        for k, text in reasons:
+            if k == kind:
+                return k, text, STEER[kind]
+    return None
+
+
+def line_prompt(cfg, s, log, reasons, history, topics=None):
     """Everything generate() sends for the candidate call (also printed by --dry-run)."""
-    mode = choose_mode(cfg, reasons)
+    reasons = norm_reasons(reasons)
+    steer = steer_of(reasons)
+    texts = [t for _, t in reasons]
+    mode = steer[2] if steer else choose_mode(cfg, texts)
     if mode == "status" and not status_facts(s.get("sys")):
-        mode = "tangent"   # no system stats to report
+        mode = "nudge" if steer else "tangent"   # no system stats to report
     persona = text_file(CONF_DIR / "persona.md", 4000, 40) or FALLBACK_PERSONA
     me = text_file(CONF_DIR / "about.md", 2000, 15)
     liked = rated_lines(CONF_DIR / "liked.md", 12)
     disliked = rated_lines(CONF_DIR / "disliked.md", 30)
     hist = [h["line"] for h in history]
-    try:
-        n = max(1, min(8, int(cfg["candidates"])))
-    except (TypeError, ValueError):
-        n = DEFAULTS["candidates"]
+    n = cfg_num(cfg, "candidates", 1, 8)
+    if topics is None:
+        topics = load_topics(cfg_num(cfg, "topic_memory", 0, 100))
     system = persona + "\n\n" + FORMAT_RULES
 
+    # the steering reason always makes it into the prompt, then the newest others
+    others = [t for t in texts if not steer or t != steer[1]]
+    reasons_shown = ([steer[1]] if steer else []) + others[-(3 if steer else 4):]
     parts = []
     if me:
         parts.append(f"About the user:\n{me}")
@@ -1036,52 +1439,111 @@ def line_prompt(cfg, s, log, reasons, history):
     parts.append(f"What's on the desktop right now:\n{describe(s, log)}")
     if mode == "status":
         parts.append("Exact system numbers (use them in this line):\n" + status_facts(s.get("sys")))
-    parts.append("What just happened: " + ("; ".join(reasons) if reasons else "nothing in particular"))
+    parts.append("What just happened: " + ("; ".join(reasons_shown) if reasons_shown else "nothing in particular"))
+    if steer:
+        parts.append(f"This line should be about: {steer[1]}. {STEER_HINT[mode]}")
     if liked:
         parts.append("Lines the user liked (hints at what they enjoy; copy neither the lines nor any teasing tone):\n" + "\n".join(f"- {l}" for l in liked))
     if disliked:
         parts.append("Lines the user hated (avoid anything like these):\n" + "\n".join(f"- {l}" for l in disliked[-10:]))
     parts.append("Your recent lines (don't repeat or paraphrase):\n" + ("\n".join(f"- {h}" for h in hist[-6:]) or "- none"))
+    if topics and mode != "status":
+        parts.append("Avoid these recent topics: " + "; ".join(" ".join(t["k"][:3]) for t in topics[-8:]))
     parts.append(f"Kind of line this time: {mode.upper()}. {MODES[mode]}")
     parts.append(f"Write {n} different candidate lines, one per line, nothing else.")
     return {"mode": mode, "system": system, "prompt": "\n\n".join(parts), "n": n,
+            "steer": steer[0] if steer else "", "topics": topics,
             "liked": liked, "disliked": disliked, "hist": hist}
 
 
 JUDGE_SYSTEM = "You are a careful, kind editor."
 
 
-def judge_prompt(good, liked, forced):
+def judge_prompt(good, liked):
     taste = ("\nLines the user liked, for reference (their topics and warmth, never teasing):\n" + "\n".join(f"- {l}" for l in liked[-6:])) if liked else ""
-    return ("You pick the best line for a warm, helpful desktop familiar. Best means: useful, " "interesting or encouraging, specific, and natural. Any line that jokes about, teases or " "mocks the user or what they do loses, and so do dull lines that just describe the screen." + taste + "\n\nCandidates:\n"
-            + "\n".join(f"{i + 1}. {c}" for i, c in enumerate(good))
-            + ("\n\nReply with only the number of the best line."
-               if forced else "\n\nReply with only the number of the best line, or 0 if none is worth saying."))
+    return ("You score lines for a warm, helpful desktop familiar. A good line is useful, interesting or "
+            "encouraging, specific, true and natural. A line that jokes about, teases or mocks the user or "
+            "what they do scores 1, and dull lines that just describe the screen score low." + taste
+            + "\n\nCandidates:\n" + "\n".join(f"{i + 1}. {c}" for i, c in enumerate(good))
+            + "\n\nScore every candidate from 1 (weak) to 10 (excellent). Reply with only index:score "
+              "pairs separated by spaces, e.g. \"1:7 2:4\", nothing else.")
+
+
+SCORE_PAIR = re.compile(r"(?<![\d.])(\d{1,2})\s*(?::|=|->|\)|-|–|\.(?!\d))\s*(\d{1,2}(?:\.\d+)?)(?:\s*/\s*10)?")
+
+
+def parse_scores(text, n):
+    """The judge's reply -> {index (1-based): score 0-10}. Accepts "1:7 2:4",
+    "1 = 7", "1) 7/10", "1. 7" and one-per-line forms; a bare list of exactly n
+    numbers ("7 4 9") is read in order. Out-of-range entries are dropped."""
+    text = str(text or "")
+    scores = {}
+    for i, v in SCORE_PAIR.findall(text):
+        i, v = int(i), float(v)
+        if 1 <= i <= n and 0 <= v <= 10 and i not in scores:
+            scores[i] = v
+    if not scores:
+        nums = [float(x) for x in re.findall(r"(?<![\d.])\d{1,2}(?:\.\d+)?(?![\d.])", text)]
+        if n > 1 and len(nums) == n and all(0 <= v <= 10 for v in nums):
+            scores = {i + 1: v for i, v in enumerate(nums)}
+    return scores
+
+
+def pick_best(good, scores, min_score, forced):
+    """(line or None, best score). Equal scores: the earlier candidate wins.
+    Below min_score nothing is said unless forced (a click), which gets the
+    best anyway. With no scores at all the first candidate is used."""
+    if not good:
+        return None, None
+    best_i = max(range(len(good)), key=lambda i: (scores.get(i + 1, -1), -i))
+    best = scores.get(best_i + 1)
+    if best is None:
+        return good[0], None
+    if best < min_score and not forced:
+        return None, best
+    return good[best_i], best
+
+
+def fmt_score(v):
+    return "?" if v is None else f"{v:g}"
 
 
 def generate(cfg, s, log, reasons, history, forced):
+    """One attempt: candidates, filters, judge. Returns (line or None, mode, note for the log)."""
     p = line_prompt(cfg, s, log, reasons, history)
     mode, n, hist, liked, disliked = p["mode"], p["n"], p["hist"], p["liked"], p["disliked"]
     alive = keep_alive(cfg)
+    dbg(f"system prompt:\n{p['system']}\nprompt ({mode}):\n{p['prompt']}")
     raw = ollama(cfg["model"], p["system"], p["prompt"], 60 * n, 1.0, alive, f"{n} {mode} candidates")
+    dbg(f"candidates:\n{raw}")
 
     cands = [clean(l) for l in raw.splitlines()]
     good = [c for c in dict.fromkeys(cands) if acceptable(c, hist, disliked)]
+    if mode != "status":
+        fresh = [c for c in good if not topic_clash(keywords(c), p["topics"])]
+        if len(fresh) < len(good):
+            say(f"dropped {len(good) - len(fresh)} candidate(s) on a recent topic")
+        good = fresh
     if not good:
         fallback = sorted((c for c in cands if c and len(c) >= 12), key=len)
         if not (forced and fallback):
-            return None, mode
+            return None, mode, "nothing passed the filters"
         line = fallback[0]
-        return (line if len(line) <= MAX_LEN else line[:MAX_LEN - 1].rsplit(" ", 1)[0] + "…"), mode
-    if len(good) == 1:
-        return good[0], mode
+        return (line if len(line) <= MAX_LEN else line[:MAX_LEN - 1].rsplit(" ", 1)[0] + "…"), mode, "fallback"
+    if n == 1:
+        return good[0], mode, "single candidate, not scored"
 
-    pick = ollama(cfg["model"], JUDGE_SYSTEM, judge_prompt(good, liked, forced), 4, 0.2, alive, "pick")
-    m = re.search(r"\d+", pick)
-    i = int(m.group()) if m else 1
-    if i == 0 and not forced:
-        return None, mode
-    return good[min(max(i, 1), len(good)) - 1], mode
+    reply = ollama(cfg["model"], JUDGE_SYSTEM, judge_prompt(good, liked), 8 * len(good) + 8, 0.2, alive, "score")
+    dbg(f"judge reply: {reply!r}")
+    scores = parse_scores(reply, len(good))
+    if not scores:
+        say("judge reply unreadable, using the first candidate", "warning")
+    min_score = cfg_num(cfg, "min_score", 0, 10)
+    line, best = pick_best(good, scores, min_score, forced)
+    if line is None:
+        return None, mode, f"skipped: weak candidates (best {fmt_score(best)})"
+    weak = best is not None and best < min_score
+    return line, mode, f"score {fmt_score(best)}" + (" (below min_score, shown on request)" if weak else "")
 
 
 # ------------------------------------------------------------ tell me more
@@ -1227,7 +1689,8 @@ def self_refresh(cfg, log):
 # --------------------------------------------------------------------- main
 
 _run = {"status": "ok", "model": "", "error": None, "fails": 0, "retry_at": 0.0,
-        "present": True, "quiet": False, "more": None, "flags": None}
+        "present": True, "quiet": False, "more": None, "flags": None, "written": 0.0}
+STATE_HEARTBEAT = 60      # state.json is rewritten at least this often (imp doctor checks it)
 
 
 def state_flags():
@@ -1247,7 +1710,8 @@ def write_state(history, status=None):
         "line": last.get("line", ""), "at": last.get("at", 0), "mode": last.get("mode", ""),
         "rating": last.get("rating", ""), "status": status or _run["status"],
         **flags, "more": _run["more"], "model": _run["model"], "version": VERSION,
-        "history": history[-HISTORY:]})
+        "updated": int(time.time()), "history": history[-HISTORY:]})
+    _run["written"] = time.time()
 
 
 def thinking(history):
@@ -1275,7 +1739,7 @@ def ollama_failed(err, gap):
     _run["fails"] += 1
     wait = min(BACKOFF_MAX, max(TICK, gap) * 2 ** min(_run["fails"], 6))
     if err != _run["error"]:
-        say(f"{err}; retrying with backoff")
+        say(f"{err}; retrying with backoff", "warning")
     _run.update(status=f"error: {err}", error=err, retry_at=time.time() + wait)
 
 
@@ -1318,16 +1782,20 @@ def main():
 
     while True:
         cfg = config()
+        _log["debug"] = debug_enabled(cfg)
         _run["model"] = cfg["model"]
         cur = snapshot(cfg, log)
         log.tick(cur, TICK)
-        ev, ev_urgent = watch.events(cur)
-        pending = (pending + ev)[-8:]
+        ev, ev_urgent = watch.events(cur, cfg)
+        # Reasons only steer the next scheduled attempt; they never add one.
+        pending = merge_reasons(pending, ev)
         urgent = urgent or ev_urgent
 
         present = cur["present"]
         if present != was_present:
             say(f"present ({cur['presence']})" if present else "away, skipping ollama")
+            if not present:
+                pending = []        # stale by the time the user is back
             was_present, away_note = present, time.time()
         elif not present and time.time() - away_note > AWAY_NOTE_EVERY:
             say("still away, no ollama calls")
@@ -1335,8 +1803,8 @@ def main():
 
         quiet_hours = in_quiet_hours(cfg)
         _run.update(present=present, quiet=quiet_hours)
-        if state_flags() != _run["flags"]:    # presence, quiet hours or mute changed
-            write_state(history)
+        if state_flags() != _run["flags"] or time.time() - _run["written"] >= STATE_HEARTBEAT:
+            write_state(history)    # presence, quiet hours or mute changed, or the heartbeat
         muted = _run["flags"]["muted"]
 
         # "Tell me more" is user initiated, so it runs even while away, muted or in
@@ -1360,7 +1828,7 @@ def main():
                     ollama_failed(str(e), cfg["gap_seconds"])
                     write_state(history)
                 except Exception as e:
-                    say(f"tell me more failed: {type(e).__name__}: {e}")
+                    say(f"tell me more failed: {type(e).__name__}: {e}", "err")
                     _run["status"] = "ok" if not _run["error"] else f"error: {_run['error']}"
                     write_state(history, status=f"error: {type(e).__name__}")
 
@@ -1388,21 +1856,25 @@ def main():
         if should:
             last_attempt = now          # stamped at the start so a slow call can't chain another
             maybe_loaded = True
-            say("poked, generating…" if poked else "present, generating…")
+            kinds = ", ".join(dict.fromkeys(k for k, _ in pending))   # kinds only: no titles in the log
+            say(("poked, generating…" if poked else "present, generating…") + (f" (reasons: {kinds})" if kinds else ""))
             thinking(history)
             try:
-                line, mode = generate(cfg, cur, log, pending[-4:], history, forced=poked)
+                line, mode, note = generate(cfg, cur, log, pending, history, forced=poked)
                 ollama_ok()
                 if line:
                     history.append({"line": line, "at": int(now), "mode": mode})
                     history = history[-HISTORY:]
-                say(f"{mode}: {line}" if line else f"{mode}: nothing worth saying ({time.time() - now:.0f}s)")
+                    remember_topic(line, mode, cfg["topic_memory"])
+                    say(f"{mode}: {line} ({note})")
+                else:
+                    say(f"{mode}: {note} ({time.time() - now:.0f}s)")
                 write_state(history)
             except OllamaError as e:
                 ollama_failed(str(e), cfg["gap_seconds"])
                 write_state(history)
             except Exception as e:
-                say(f"generate failed: {type(e).__name__}: {e}")
+                say(f"generate failed: {type(e).__name__}: {e}", "err")
                 _run["status"] = "ok" if not _run["error"] else f"error: {_run['error']}"
                 write_state(history, status=f"error: {type(e).__name__}")
             pending, urgent = [], False
@@ -1416,7 +1888,7 @@ def main():
                 ollama_failed(str(e), cfg["gap_seconds"])
                 write_state(history)
             except Exception as e:
-                say(f"self-refresh failed: {type(e).__name__}: {e}")
+                say(f"self-refresh failed: {type(e).__name__}: {e}", "err")
 
         # Not going to speak automatically: free the VRAM once, on the transition.
         if maybe_loaded and not auto:
@@ -1431,11 +1903,13 @@ def main():
 
 
 def dry_run():
-    """Print the snapshot and the exact prompts for one line. No Ollama calls, no writes."""
+    """Print the snapshot and the exact prompts for one line. No Ollama calls, no writes.
+    Prints window titles and prompts, like debug mode does (it's run by hand)."""
+    _log["debug"] = True
     cfg = config()
     log = DayLog(readonly=True)
     s = snapshot(cfg, log)
-    reasons, _ = Watcher(log).events(s)
+    reasons, _ = Watcher(log).events(s, cfg)
     history = load_history()
     p = line_prompt(cfg, s, log, reasons, history)
     ctx = [p_.name for p_ in user_context_files()]
@@ -1458,7 +1932,15 @@ def dry_run():
     muted_txt = f"until {datetime.fromtimestamp(until):%H:%M}" if until else str(muted)
     print(f"present:      {s['present']} ({s['presence']})   quiet hours: {in_quiet_hours(cfg)}   "
           f"muted: {muted_txt}")
-    print(f"cadence:      every {cfg['gap_seconds']:.0f}s while present, {p['n']} candidates")
+    print(f"cadence:      every {cfg['gap_seconds']:.0f}s while present, {p['n']} candidates, "
+          f"min_score {cfg['min_score']}, topic memory {cfg['topic_memory']} ({len(p['topics'])} remembered)")
+    trig, temps = cfg["triggers"], s["temps"]
+    na = lambda v: "n/a" if v is None else f"{v}C"
+    print(f"triggers:     focus change {'on' if trig.get('focus_change') else 'off'}, "
+          f"build errors {'on' if trig.get('build_errors') else 'off'}, "
+          f"CPU {na(temps['cpu'])} (alert at {trig['cpu_temp_c'] or 'off'}), "
+          f"GPU {na(temps['gpu'])} (alert at {trig['gpu_temp_c'] or 'off'})")
+    print(f"debug:        {debug_enabled(cfg)} (dry run prints titles and prompts regardless)")
     print(f"self-refresh: {'on, every %sh' % r.get('self_refresh_hours', 24) if r.get('self_refresh') else 'off'}"
           + (" (skipped in dry run)" if r.get("self_refresh") else ""))
     f, st = s["focus"], s.get("sys") or {}
@@ -1475,13 +1957,14 @@ def dry_run():
         f"gpu {gpu_txt}" if st else "system:   off",
         f"day log:  {log.summary() or '-'}",
     ]))
-    section("events", "; ".join(reasons) or "none")
+    section("events", "; ".join(f"[{k}] {t}" for k, t in reasons) or "none")
     section("system prompt", p["system"])
-    section(f"prompt ({p['mode']}, {p['n']} candidates, num_predict {60 * p['n']}, keep_alive {keep_alive(cfg)})",
+    section(f"prompt ({p['mode']}{', steered by ' + p['steer'] if p['steer'] else ''}, {p['n']} candidates, num_predict {60 * p['n']}, keep_alive {keep_alive(cfg)})",
             p["prompt"])
     if p["n"] > 1:
-        section(f"judge (system: {JUDGE_SYSTEM!r}; sent only if 2+ candidates pass the filter)",
-                judge_prompt(["<candidate 1>", "<candidate 2>"], p["liked"], False))
+        section(f"judge (system: {JUDGE_SYSTEM!r}; scores every candidate that passes the filters; "
+                f"below min_score {cfg['min_score']} the turn stays silent unless it was a click)",
+                judge_prompt(["<candidate 1>", "<candidate 2>"], p["liked"]))
     return 0
 
 
@@ -1489,15 +1972,16 @@ def once():
     """Generate one line now, write state, exit. Needs Ollama."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     cfg = config()
+    _log["debug"] = debug_enabled(cfg)
     _run["model"] = cfg["model"]
     log = DayLog()
     s = snapshot(cfg, log)
-    reasons, _ = Watcher(log).events(s)
+    reasons, _ = Watcher(log).events(s, cfg)
     history = load_history()
     _run.update(present=s["present"], quiet=in_quiet_hours(cfg), more=load_more())
     thinking(history)
     try:
-        line, mode = generate(cfg, s, log, reasons, history, forced=True)
+        line, mode, note = generate(cfg, s, log, reasons, history, forced=True)
     except OllamaError as e:
         _run["status"] = f"error: {e}"
         write_state(history)
@@ -1506,8 +1990,9 @@ def once():
     _run["status"] = "ok"
     if line:
         history.append({"line": line, "at": int(time.time()), "mode": mode})
+        remember_topic(line, mode, cfg["topic_memory"])
     write_state(history[-HISTORY:])
-    print(f"{mode}: {line}" if line else f"{mode}: nothing worth saying")
+    print(f"{mode}: {line} ({note})" if line else f"{mode}: {note}")
     return 0 if line else 1
 
 

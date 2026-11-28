@@ -1,20 +1,23 @@
 # omarchy-imp configuration. Copy to ~/.config/omarchy-imp/config.toml
 # (install.sh does this once; it never overwrites your copy).
 # Changes are picked up within ~10 seconds, no restart needed.
+# Every key is optional: the value shown is the default used when it's missing.
+# `imp doctor` reports parse errors (with the line) and unknown keys.
 #
 # Presence and the GPU:
 #   You count as present if you used the keyboard/mouse in the last few minutes
 #   (the bar widget reports idleness) OR audio/video is actually playing.
 #   While away (idle and nothing playing), muted, or in quiet hours the imp makes
 #   NO Ollama calls and unloads the model once, so the VRAM is free.
-#   Clicking the widget (a poke) always forces one line.
+#   Clicking "New line" or "Tell me more" in the menu always makes one call.
 
 # Any local Ollama model. Takes precedence over the IMP_MODEL env var.
 # Good starting points: gemma3:12b, gemma4:12b, qwen3:8b, qwen3:14b.
 model = "gemma3:12b"
 
-# Seconds between attempts while you're present. An attempt may end in silence
-# if no candidate is good enough. Coming back from a break can trigger a line sooner.
+# Seconds between attempts while you're present (minimum 10). An attempt may end
+# in silence if no candidate is good enough. Coming back from a break of 10+
+# minutes can bring a welcome-back line sooner.
 gap_seconds = 60
 
 # Quiet hours (local time, 0-23): no automatic lines from quiet_start until quiet_end.
@@ -22,9 +25,22 @@ gap_seconds = 60
 quiet_start = 2
 quiet_end = 8
 
-# Candidates per attempt (1-8). With 2+, the model judges them and picks the best,
-# or stays silent if none is worth saying. More = better lines, more GPU time.
-candidates = 2
+# Candidate lines written per attempt (1-8). With 2+, a second short call scores
+# each one 1-10 and the best is shown. More = better lines, more GPU time.
+candidates = 4
+
+# Lowest judge score (0-10) worth showing. If the best candidate scores below it,
+# the imp stays silent this turn. A click ("New line") shows the best anyway.
+# 0 shows the best candidate every time. Ignored when candidates = 1.
+min_score = 6
+
+# How many recent topics (keywords of shown lines, kept in ~/.cache/omarchy-imp/topics.json
+# for up to 6 hours) the imp remembers and avoids repeating. 0 turns this off.
+topic_memory = 15
+
+# Debug logging: window/tab/terminal titles, prompts and raw model replies go to
+# the journal. Off by default so titles never leave the prompt. IMP_DEBUG=1 does the same.
+debug = false
 
 [modes]
 # Relative weights for the kind of line. 0 disables a kind.
@@ -36,14 +52,24 @@ status = 15     # a factual system note with real numbers, e.g. "GPU at 85%, 72C
 callback = 10   # a warm look back at something you liked or earlier today (context/callbacks.md)
 
 [signals]
-# What the imp may look at. Everything stays on this machine.
-music = true            # "Song • Artist" browser/player titles
-git_commits = true      # today's commit messages in repos you open in a terminal
-browser_titles = true   # titles of open browser tabs/windows
+# What the imp may look at. Everything stays on this machine; titles only ever go
+# into the prompt for the local model (see "Privacy" in the README).
+music = true            # "Song • Artist" browser/player titles (song names are kept in the day log)
+git_commits = true      # today's commit messages in repos you open in a terminal (and extra_repos)
+browser_titles = true   # titles of open browser tabs/windows (prompt only, never stored)
 obsidian_notes = false  # titles of notes edited today (needs obsidian_vault)
 obsidian_vault = ""     # e.g. "~/Documents/Notes"
 extra_repos = []        # repos to always check for today's commits, e.g. ["~/dotfiles"]
-system_stats = true     # CPU/RAM/GPU usage for status lines (GPU needs nvidia-smi)
+system_stats = true     # CPU/RAM/GPU usage for status lines (GPU usage needs nvidia-smi)
+
+[triggers]
+# Things that steer the topic of the NEXT scheduled line. They never add lines:
+# the cadence stays one attempt every gap_seconds.
+focus_change = true     # switching to another app or git project is mentioned as context
+cpu_temp_c = 90         # CPU at or above this (C, from /sys/class/hwmon) -> next line is a status note; 0 = off
+gpu_temp_c = 83         # GPU at or above this (C, nvidia-smi or amdgpu hwmon) -> same; 0 = off
+                        # temperature alerts re-arm 5 C below the mark, at most one per 15 min
+build_errors = true     # the focused terminal's title says "error"/"failed" -> a kind, encouraging nudge
 
 [refresh]
 # Self-refresh: once every self_refresh_hours (while present, not muted, outside
@@ -51,5 +77,5 @@ system_stats = true     # CPU/RAM/GPU usage for status lines (GPU needs nvidia-s
 # context/interests.md and context/projects.md, written to context/self-fresh.md.
 # Local models can state wrong "facts"; a frontier-model refresh (REFRESH.md) is
 # better for that. Off by default.
-self_refresh = false
-self_refresh_hours = 24
+self_refresh = false     # turn the self-refresh on
+self_refresh_hours = 24  # hours between self-refreshes (minimum 1)

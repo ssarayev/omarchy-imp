@@ -8,7 +8,8 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TMP=$(mktemp -d /tmp/imp-smoke.XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
 export IMP_CONFIG_DIR=$TMP/config IMP_CACHE_DIR=$TMP/cache IMP_OLLAMA=http://127.0.0.1:9
-export PYTHONDONTWRITEBYTECODE=1
+export IMP_PLUGIN_DIR=$TMP/plugin PYTHONDONTWRITEBYTECODE=1
+unset IMP_MODEL IMP_DEBUG IMP_LOG_PREFIX IMP_HWMON_DIR JOURNAL_STREAM
 
 pass() { printf 'ok   %s\n' "$*"; }
 
@@ -18,8 +19,37 @@ pass "python parses"
 for f in "$REPO/install.sh" "$REPO/uninstall.sh" "$REPO/tests/smoke.sh"; do bash -n "$f"; done
 pass "bash -n"
 
-python3 -I "$REPO/plugin/imp.py" --version | grep -q '^omarchy-imp '
-pass "--version"
+v=$(python3 -I "$REPO/plugin/imp.py" --version)
+[[ $v == "omarchy-imp "* ]]
+[[ $(python3 -I "$REPO/bin/imp" --version) == "$v" && $(python3 -I "$REPO/bin/imp" version) == "$v" ]]
+pass "--version / imp version"
+
+# One version everywhere: imp.py VERSION is the source of truth.
+python3 -I - "$REPO" <<'PY'
+import json, re, sys
+repo = sys.argv[1]
+grab = lambda f: re.search(r'^VERSION = "([^"]+)"', open(f"{repo}/{f}").read(), re.M).group(1)
+svc, cli = grab("plugin/imp.py"), grab("bin/imp")
+manifest = json.load(open(f"{repo}/plugin/manifest.json"))["version"]
+assert svc == cli == manifest, f"versions differ: imp.py {svc}, bin/imp {cli}, manifest {manifest}"
+assert f"## [{svc}]" in open(f"{repo}/CHANGELOG.md").read(), f"CHANGELOG.md has no [{svc}] section"
+PY
+pass "imp.py, bin/imp, manifest and CHANGELOG agree on the version"
+
+# config.example.toml documents exactly the defaults.
+python3 -I - "$REPO" <<'PY'
+import importlib.util, sys, tomllib
+repo = sys.argv[1]
+spec = importlib.util.spec_from_file_location("imp_service", f"{repo}/plugin/imp.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+with open(f"{repo}/config/config.example.toml", "rb") as f:
+    example = tomllib.load(f)
+assert example == m.DEFAULTS, ("config.example.toml and DEFAULTS differ:\n"
+    + "\n".join(f"  {k}: example={example.get(k)!r} defaults={m.DEFAULTS.get(k)!r}"
+                for k in sorted(set(example) | set(m.DEFAULTS)) if example.get(k) != m.DEFAULTS.get(k)))
+assert m.config()["candidates"] == 4 and m.config()["min_score"] == 6
+PY
+pass "config.example.toml matches DEFAULTS"
 
 python3 -I "$REPO/plugin/imp.py" --dry-run >"$TMP/dry1.txt"
 grep -q 'built-in fallback' "$TMP/dry1.txt"
@@ -149,6 +179,241 @@ python3 -I "$REPO/bin/imp" unmute >/dev/null
 [[ ! -e $IMP_CACHE_DIR/muted ]]
 python3 -I "$REPO/plugin/imp.py" --dry-run | grep -q 'muted: False'
 pass "imp mute 1h / 30m / 45 / unmute"
+
+# Topic memory: keyword extraction, overlap filter, expiry and limits.
+python3 -I - "$REPO/plugin/imp.py" <<'PY'
+import importlib.util, json, sys, time
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+kw = m.keywords("Honey found in ancient Egyptian tombs is still edible, 3000 years on!")
+assert kw == ["honey", "ancient", "egyptian", "tombs", "edible", "years"], kw
+assert m.keywords("It's the 2nd time and it is what it is") == []        # stopwords, numbers, short words
+assert m.keywords("The GPU's fans") == ["gpu", "fans"]
+assert len(m.keywords("alpha bravo charlie delta echo foxtrot golf hotel")) == 6
+topic = {"k": kw, "at": time.time()}
+assert m.overlap(["a1", "b1"], []) == (0, 0.0)
+assert m.topic_clash(m.keywords("Archaeologists found edible honey in Egyptian tombs"), [topic])
+assert not m.topic_clash(m.keywords("Honeybees can recognise human faces"), [topic])   # 0 shared
+assert not m.topic_clash(m.keywords("Egyptian cotton has extra long fibres"), [topic])  # 1 shared
+assert not m.topic_clash(kw, [])
+assert m.similar("the cat sat on the mat", "the cat sat on a mat") and not m.similar("one two", "three four")
+
+now = time.time()
+m.OUT_DIR.mkdir(parents=True, exist_ok=True)
+m.TOPICS_FILE.write_text(json.dumps([{"k": ["old", "topic"], "at": now - 7 * 3600},
+                                     {"k": "not a list", "at": now}, "junk",
+                                     {"k": ["fresh", "topic"], "at": now - 60}]))
+assert [t["k"] for t in m.load_topics(15, now)] == [["fresh", "topic"]]       # expired + malformed dropped
+for i in range(20):
+    m.remember_topic(f"Lighthouse number {chr(97 + i)}{chr(97 + i)}{chr(97 + i)} keeps watch", "tangent", 15, now)
+items = json.load(open(m.TOPICS_FILE))
+assert len(items) == 15 and items[-1]["k"] == ["lighthouse", "number", "ttt", "watch"], items[-1]
+m.remember_topic("CPU at 92C, fans are working hard", "status", 15, now)    # status lines aren't topics
+m.remember_topic("Something about tides and moons", "tangent", 0, now)     # topic_memory = 0: off
+assert len(json.load(open(m.TOPICS_FILE))) == 15
+assert m.load_topics(0, now) == []
+PY
+pass "topic memory: keywords, overlap filter, expiry, limit"
+
+# Judge scores, min_score, forced lines, topic filter (Ollama replaced by a fake).
+python3 -I - "$REPO/plugin/imp.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+P = m.parse_scores
+assert P("1:7 2:4 3:9", 3) == {1: 7, 2: 4, 3: 9}
+assert P("1: 7\n2 = 4\n3) 9/10", 3) == {1: 7, 2: 4, 3: 9}
+assert P("Scores:\n1. 6\n2. 8.5", 2) == {1: 6, 2: 8.5}
+assert P("1-3, 2->8", 2) == {1: 3, 2: 8}
+assert P("7 4 9", 3) == {1: 7, 2: 4, 3: 9}          # bare list in order
+assert P("9", 3) == {} and P("", 2) == {} and P("none of them", 2) == {}
+assert P("1:7 5:9 2:11", 2) == {1: 7}               # out-of-range index / score dropped
+assert P("1:7 1:2", 1) == {1: 7}                    # first wins
+good = ["line a", "line b", "line c"]
+assert m.pick_best(good, {1: 5, 2: 8, 3: 8}, 6, False) == ("line b", 8)      # ties: earlier wins
+assert m.pick_best(good, {1: 3, 2: 5}, 6, False) == (None, 5)                # weak: silent
+assert m.pick_best(good, {1: 3, 2: 5}, 6, True) == ("line b", 5)             # forced: best anyway
+assert m.pick_best(good, {}, 6, False) == ("line a", None)                   # unscored: first
+
+cands = ("Lighthouses once used whale oil for their lamps\n"
+         "Octopuses have three hearts and blue blood inside\n"
+         "Saturn would float in a bathtub big enough to hold it\n"
+         "Bamboo can grow almost a metre in a single day\n")
+replies = []
+def fake(model, system, prompt, num_predict, temperature, alive="5m", label=""):
+    replies.append(label)
+    return cands if "candidates" in label else judge_reply
+m.ollama = fake
+cfg = m.config()
+assert cfg["candidates"] == 4 and cfg["min_score"] == 6 and cfg["topic_memory"] == 15
+s = {"time": "Monday 10:00", "part_of_day": "morning", "focus": {"app": "", "title": "", "project": "", "branch": "", "top": ""},
+     "song": None, "pages": [], "commits": [], "notes": [], "theme": "", "window_count": 0, "workspace_count": 0,
+     "uptime_days": 1, "updates": None, "agents": {}, "sys": None, "temps": {"cpu": None, "gpu": None}}
+log = m.DayLog(readonly=True)
+judge_reply = "1:4 2:9 3:5 4:6"
+line, mode, note = m.generate(cfg, s, log, [], [], forced=False)
+assert line.startswith("Octopuses") and note == "score 9", (line, note)
+judge_reply = "1:2 2:3 3:5 4:4"
+line, mode, note = m.generate(cfg, s, log, [], [], forced=False)
+assert line is None and note == "skipped: weak candidates (best 5)", note
+line, mode, note = m.generate(cfg, s, log, [], [], forced=True)
+assert line.startswith("Saturn") and "below min_score" in note, (line, note)
+# a remembered topic knocks out the matching candidate before judging
+m.remember_topic("Octopuses really do have three hearts", "tangent", 15)
+judge_reply = "1:4 2:9 3:7"
+line, mode, note = m.generate({**cfg, "modes": {"tangent": 1}}, s, log, [], [], forced=False)
+assert line.startswith("Saturn"), line          # 1 Lighthouses, 2 Saturn, 3 Bamboo after the filter
+p = m.line_prompt({**cfg, "modes": {"tangent": 1}}, s, log, [], [])
+hint = next(l for l in p["prompt"].splitlines() if l.startswith("Avoid these recent topics: "))
+assert hint.endswith("; octopuses three hearts"), hint    # newest last, top 3 keywords each
+PY
+pass "judge scores, min_score skip, forced best, topic filter"
+
+# Triggers: git branch from .git/HEAD, temperatures from hwmon, alarm hysteresis, focus change, steering.
+mkdir -p "$TMP/repo/.git" "$TMP/repo/sub/dir" "$TMP/wt" "$TMP/repo/.git/worktrees/wt" "$TMP/det/.git"
+printf 'ref: refs/heads/feature/x\n' >"$TMP/repo/.git/HEAD"
+printf 'gitdir: ../repo/.git/worktrees/wt\n' >"$TMP/wt/.git"
+printf 'ref: refs/heads/wt-branch\n' >"$TMP/repo/.git/worktrees/wt/HEAD"
+printf '0123456789abcdef0123456789abcdef01234567\n' >"$TMP/det/.git/HEAD"
+mk_hwmon() { mkdir -p "$TMP/hw/$1"; echo "$2" >"$TMP/hw/$1/name"; }
+mk_hwmon hwmon0 acpitz; echo 45000 >"$TMP/hw/hwmon0/temp1_input"
+mk_hwmon hwmon1 k10temp; echo 91500 >"$TMP/hw/hwmon1/temp1_input"; echo Tctl >"$TMP/hw/hwmon1/temp1_label"
+echo 99000 >"$TMP/hw/hwmon1/temp3_input"; echo Tccd1 >"$TMP/hw/hwmon1/temp3_label"
+mk_hwmon hwmon2 amdgpu; echo 70000 >"$TMP/hw/hwmon2/temp1_input"; echo edge >"$TMP/hw/hwmon2/temp1_label"
+echo 85000 >"$TMP/hw/hwmon2/temp2_input"; echo junction >"$TMP/hw/hwmon2/temp2_label"
+mk_hwmon hwmon3 coretemp; echo 80000 >"$TMP/hw/hwmon3/temp2_input"; echo "Core 0" >"$TMP/hw/hwmon3/temp2_label"
+echo 82000 >"$TMP/hw/hwmon3/temp1_input"; echo "Package id 0" >"$TMP/hw/hwmon3/temp1_label"
+mk_hwmon hwmon4 nvme; echo 0 >"$TMP/hw/hwmon4/temp1_input"
+python3 -I - "$REPO/plugin/imp.py" "$TMP" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+tmp = Path(sys.argv[2])
+assert m.git_project(str(tmp / "repo/sub/dir")) == ("repo", "feature/x", str((tmp / "repo").resolve()))
+assert m.git_branch(tmp / "wt") == "wt-branch"                 # worktree: gitdir file
+assert m.git_branch(tmp / "det") == "detached at 0123456"
+assert m.git_project("/nonexistent/path") == ("", "", "")
+
+sensors = m.hwmon_sensors(tmp / "hw")
+assert ("nvme", {}) not in sensors and all(n != "nvme" for n, _ in sensors)   # 0 C readings dropped
+assert m.cpu_temp(sensors) == 92                                 # k10temp Tctl beats Tccd1 and coretemp
+assert m.cpu_temp([s for s in sensors if s[0] != "k10temp"]) == 82   # coretemp Package
+assert m.cpu_temp([("cpu_thermal", {"temp1": 61.2})]) == 61
+assert m.cpu_temp([("acpitz", {"temp1": 45})]) is None and m.cpu_temp([]) is None
+assert m.gpu_temp(sensors) == 70                                 # amdgpu edge
+assert m.gpu_temp(sensors, {"gpu": {"temp": 77}}) == 77          # nvidia-smi wins
+assert m.temperatures(root=tmp / "missing") == {"cpu": None, "gpu": None}
+assert m.status_facts({"cpu": 40, "cpu_temp": 92, "gpu_temp": 70}) == "CPU 40%, 92C; GPU 70C"
+
+a = m.Alarm()
+assert a.check(91, 90, 0) and not a.check(95, 90, 10)            # fires once
+assert not a.check(86, 90, 20) and not a.check(91, 90, 30)       # 86 is within 5 C: not re-armed
+assert not a.check(85, 90, 40) and not a.check(91, 90, 100)      # re-armed at 85, but cooldown
+assert a.check(91, 90, 1000)                                     # after 15 min
+assert not m.Alarm().check(99, 0, 0) and not m.Alarm().check(None, 90, 0)
+
+def snap(app="", title="", project="", temps=None):
+    return {"present": True, "focus": {"app": app, "title": title, "project": project, "branch": "", "top": ""},
+            "commits": [], "song": None, "agents": {}, "theme": "", "load": 0.0,
+            "temps": temps or {"cpu": 50, "gpu": 50}}
+cfg = m.config()
+w = m.Watcher(m.DayLog(readonly=True))
+assert w.events(snap("firefox", "Some page"), cfg)[0] == [("wake", "you just woke up in the bar")]
+assert w.events(snap("foot", "foot: ~/x", "proj"), cfg)[0] == [("project", "the user just opened the proj project")]
+ev = w.events(snap("foot", "foot: ~/x", "proj"), cfg)[0]
+assert ev and ev[0][0] == "focus" and "firefox to foot (proj project)" in ev[0][1], ev
+assert all("Some page" not in t and "~/x" not in t for _, t in ev)    # titles never in reasons
+assert w.events(snap("foot", "foot: ~/x", "proj"), cfg)[0] == []
+w.events(snap("firefox", "a"), cfg)                                   # one tick of alt-tab ...
+assert w.events(snap("foot", "foot: ~/x", "proj"), cfg)[0] == []      # ... is not a focus change
+ev = w.events(snap("foot", "make: error 2", "proj", {"cpu": 93, "gpu": 50}), cfg)[0]
+assert {k for k, _ in ev} == {"cpu_temp", "build"}, ev
+off = {**cfg, "triggers": {**cfg["triggers"], "focus_change": False, "cpu_temp_c": 0}}
+w2 = m.Watcher(m.DayLog(readonly=True)); w2.events(snap("a"), off); w2.events(snap("b"), off)
+assert w2.events(snap("b", temps={"cpu": 99, "gpu": 1}), off)[0] == []
+
+pending = m.merge_reasons([], [("focus", "to a"), ("commit", "c1")])
+pending = m.merge_reasons(pending, [("focus", "to b"), ("cpu_temp", "the CPU just reached 93C")])
+assert pending == [("commit", "c1"), ("focus", "to b"), ("cpu_temp", "the CPU just reached 93C")]
+s = {"time": "Monday 10:00", "part_of_day": "morning", "focus": snap()["focus"], "song": None, "pages": [],
+     "commits": [], "notes": [], "theme": "", "window_count": 0, "workspace_count": 0, "uptime_days": 1,
+     "updates": None, "agents": {}, "sys": {"cpu": 80, "cpu_temp": 93}, "temps": {"cpu": 93, "gpu": None}}
+log = m.DayLog(readonly=True)
+for _ in range(20):
+    p = m.line_prompt(cfg, s, log, pending, [])
+    assert p["mode"] == "status" and p["steer"] == "cpu_temp" and "CPU 80%, 93C" in p["prompt"]
+    assert "This line should be about: the CPU just reached 93C" in p["prompt"]
+p = m.line_prompt(cfg, {**s, "sys": None}, log, pending, [])
+assert p["mode"] == "nudge"                                          # no stats: a nudge about it
+p = m.line_prompt(cfg, s, log, [("build", "a build seems to have failed")], [])
+assert p["mode"] == "nudge" and "Never mock the failure" in p["prompt"]
+assert m.line_prompt(cfg, s, log, ["the user just came back after 12 minutes away"], [])["mode"] in m.MODES
+PY
+pass "triggers: git branch, hwmon temps, alarm hysteresis, focus change, steering"
+
+# Privacy: titles are never logged at info level or stored in the day log.
+python3 -I - "$REPO/plugin/imp.py" <<'PY'
+import contextlib, importlib.util, io, json, sys
+from datetime import date
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.OUT_DIR.mkdir(parents=True, exist_ok=True)
+old = m.OUT_DIR / f"day-{date.fromordinal(date.today().toordinal() - 2)}.json"
+old.write_text(json.dumps({"apps": {"firefox": 60}, "pages": ["Secret tab title"]}))
+today = m.OUT_DIR / f"day-{date.today()}.json"
+today.write_text(json.dumps({"apps": {}, "pages": ["Another secret"]}))
+log = m.DayLog()
+log.tick({"present": True, "pages": ["Private page title"], "song": None,
+          "focus": {"app": "firefox", "title": "Private window title", "project": "proj", "branch": "main",
+                    "top": "/tmp/proj"}}, 10)
+log.save()
+for f in (old, today):
+    text = f.read_text()
+    assert "secret" not in text.lower() and "Private" not in text and "pages" not in text, text
+assert json.loads(today.read_text())["apps"] == {"firefox": 10}
+
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    m.say("info line"); m.dbg("title: Private window title"); m.say("careful", "warning")
+out = buf.getvalue()
+assert "Private" not in out and "info line" in out and "[warning] careful" in out, out
+m._log["debug"] = True
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    m.dbg("now visible\nsecond line")
+assert "[debug] now visible" in buf.getvalue() and "[debug] second line" in buf.getvalue()
+assert m.debug_enabled({"debug": True}) and not m.debug_enabled({"debug": False})
+PY
+IMP_LOG_PREFIX=1 python3 -I - "$REPO/plugin/imp.py" <<'PY' >"$TMP/prefixed.txt"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.say("hello"); m.say("uh oh", "warning"); m.say("broken", "err"); m.dbg("hidden")
+m._log["debug"] = True; m.dbg("shown")
+PY
+[[ $(cat "$TMP/prefixed.txt") == $'<6>hello\n<4>uh oh\n<3>broken\n<7>shown' ]]
+grep -q '^SyslogIdentifier=imp$' "$REPO/systemd/imp.service"
+pass "privacy: no titles in the day log or info logs; journald priority prefixes"
+
+# imp doctor: never crashes, fails (exit 1) without Ollama/plugin/service, shows TOML error lines.
+mkdir -p "$TMP/home"
+rc=0; HOME=$TMP/home python3 -I "$REPO/bin/imp" doctor >"$TMP/doctor.txt" 2>&1 || rc=$?
+if grep -q Traceback "$TMP/doctor.txt" || ((rc != 1)); then cat "$TMP/doctor.txt" >&2; exit 1; fi
+grep -q '^FAIL  Ollama not reachable' "$TMP/doctor.txt"
+grep -q '^FAIL  plugin not installed' "$TMP/doctor.txt"
+grep -q '^ok    config parses' "$TMP/doctor.txt"
+grep -q 'failures$' "$TMP/doctor.txt"
+cp "$IMP_CONFIG_DIR/config.toml" "$TMP/config.bak"
+printf 'model = "x"\nbogus_key = 1\n[modes]\nroast = 5\n' >"$IMP_CONFIG_DIR/config.toml"
+HOME=$TMP/home python3 -I "$REPO/bin/imp" doctor >"$TMP/doctor.txt" 2>&1 || true
+grep -q 'unknown config keys.*bogus_key, modes.roast' "$TMP/doctor.txt"
+printf 'model = "x"\ngap_seconds = = 3\n' >"$IMP_CONFIG_DIR/config.toml"
+HOME=$TMP/home python3 -I "$REPO/bin/imp" doctor >"$TMP/doctor.txt" 2>&1 || true
+grep -q '^FAIL  .*does not parse' "$TMP/doctor.txt" && grep -q 'line 2: gap_seconds = = 3' "$TMP/doctor.txt"
+if grep -q Traceback "$TMP/doctor.txt"; then cat "$TMP/doctor.txt" >&2; exit 1; fi
+cp "$TMP/config.bak" "$IMP_CONFIG_DIR/config.toml"
+pass "imp doctor (no crash, exit 1 on failures, TOML error line, unknown keys)"
 
 # Optional: qmllint, if installed. Unresolved qs.* / Quickshell imports are expected
 # outside the shell, so only a crash or a syntax error fails the test.

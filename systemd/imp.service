@@ -9,6 +9,9 @@ PartOf=graphical-session.target
 Type=simple
 # -I keeps Python away from PYTHON* env vars and the user site dir; IMP_* vars still work.
 ExecStart=/usr/bin/python3 -I @PLUGIN_DIR@/imp.py
+# Logs go to the journal; each line carries a <N> priority prefix, so
+# `journalctl --user -u imp -p warning` (or `imp logs -p warning`) works.
+SyslogIdentifier=imp
 Restart=on-failure
 RestartSec=15
 Nice=10

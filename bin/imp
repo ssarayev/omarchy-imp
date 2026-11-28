@@ -34,7 +34,10 @@ REPO_CONFIG = Path(os.path.realpath(__file__)).parent.parent / "config"
 def systemctl(*args):
     if not shutil.which("systemctl"):
         return 1, ""
-    p = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+    try:
+        p = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
     return p.returncode, p.stdout.strip()
 
 
@@ -171,11 +174,12 @@ def cmd_dislike(_):
     return 0
 
 
-def cmd_logs(_):
+def cmd_logs(args):
+    """Follow the journal; extra args go to journalctl (e.g. `imp logs -p warning`)."""
     if not shutil.which("journalctl"):
         print("journalctl not found", file=sys.stderr)
         return 1
-    os.execvp("journalctl", ["journalctl", "--user", "-u", "imp", "-f"])
+    os.execvp("journalctl", ["journalctl", "--user", "-u", "imp", "-f", "-o", "cat", *args])
     return 0
 
 
@@ -236,87 +240,304 @@ def cmd_init(_):
     return 0
 
 
-def _ok(msg):
-    print(f"OK    {msg}")
+# ------------------------------------------------------------- doctor
+
+STATE_KEYS = ("line", "status", "present", "quiet", "muted", "muted_until", "version", "updated", "history")
+STATE_FRESH = 180      # the service rewrites state.json at least once a minute
+OPTIONAL_TOOLS = (("hyprctl", "focused app, window titles, project detection"),
+                  ("wl-copy", "Copy in the click menu"),
+                  ("pactl", "playing audio counts as presence"),
+                  ("busctl", "playing MPRIS players count as presence"),
+                  ("nvidia-smi", "NVIDIA GPU stats; AMD GPUs use hwmon instead"))
 
 
-def _warn(msg):
-    print(f"WARN  {msg}")
+class Doctor:
+    TAGS = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}
+
+    def __init__(self):
+        self.counts = {"ok": 0, "warn": 0, "fail": 0}
+
+    def _out(self, kind, msg):
+        self.counts[kind] += 1
+        print(f"{self.TAGS[kind]}  {msg}")
+
+    def ok(self, msg):
+        self._out("ok", msg)
+
+    def warn(self, msg):
+        self._out("warn", msg)
+
+    def fail(self, msg):
+        self._out("fail", msg)
+
+    def check(self, name, fn, *args):
+        """Run one check; a crash inside it is reported as a failure, never raised."""
+        try:
+            return fn(self, *args)
+        except Exception as e:
+            self.fail(f"{name}: check crashed ({type(e).__name__}: {e})")
+            return None
 
 
-def _info(msg):
-    print(f"INFO  {msg}")
+def service_module():
+    """The service's imp.py (installed copy first, then this checkout), imported
+    read-only for DEFAULTS, VERSION and the sensor readers. (module, path) or (None, None)."""
+    import importlib.util
+    for path in (PLUGIN_DIR / "imp.py", REPO_CONFIG.parent / "plugin" / "imp.py"):
+        if not path.is_file():
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("imp_service", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod, path
+        except Exception:
+            continue
+    return None, None
+
+
+def _http_json(path, timeout=3):
+    with urllib.request.urlopen(f"{OLLAMA}{path}", timeout=timeout) as r:
+        return json.loads(r.read(1 << 20) or b"{}")
+
+
+def doc_python(d):
+    v = sys.version_info
+    (d.ok if v >= (3, 11) else d.fail)(f"python {v.major}.{v.minor}.{v.micro} (3.11+ needed for tomllib)")
+    if not Path("/usr/bin/python3").exists():
+        d.warn("/usr/bin/python3 missing; the unit's ExecStart uses it (edit it after install)")
+
+
+def unknown_keys(user, defaults):
+    """Keys in the user's config that the service doesn't know, as dotted names."""
+    out = []
+    for k, v in user.items():
+        if k not in defaults:
+            out.append(k)
+        elif isinstance(defaults[k], dict) and isinstance(v, dict):
+            out += [f"{k}.{sub}" for sub in v if sub not in defaults[k]]
+        elif isinstance(defaults[k], dict):
+            out.append(f"{k} (should be a [{k}] table)")
+    return out
+
+
+def doc_config(d, mod):
+    import tomllib
+    path = CONF_DIR / "config.toml"
+    if not path.exists():
+        d.ok(f"no {path}; built-in defaults are used")
+        return {}
+    try:
+        with open(path, "rb") as f:
+            user = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        m = re.search(r"line (\d+)", str(e))
+        where = ""
+        if m:
+            try:
+                where = f"\n        line {m.group(1)}: {path.read_text(errors='replace').splitlines()[int(m.group(1)) - 1].strip()}"
+            except (OSError, IndexError):
+                pass
+        d.fail(f"{path} does not parse: {e}{where}")
+        return {}
+    except OSError as e:
+        d.fail(f"{path} unreadable: {e}")
+        return {}
+    d.ok(f"config parses: {path}")
+    if mod is not None:
+        extra = unknown_keys(user, mod.DEFAULTS)   # e.g. an old modes.roast
+        if extra:
+            d.warn("unknown config keys (ignored or typos?): " + ", ".join(extra))
+    return user
+
+
+def doc_ollama(d, model):
+    try:
+        ver = _http_json("/api/version").get("version") or "?"
+    except Exception as e:
+        d.fail(f"Ollama not reachable at {OLLAMA} ({type(e).__name__}); start it: systemctl enable --now ollama")
+        return False
+    d.ok(f"Ollama {ver} at {OLLAMA}")
+    try:
+        tags = _http_json("/api/tags").get("models") or []
+    except Exception as e:
+        d.fail(f"could not list models ({type(e).__name__})")
+        return True
+    want = model if ":" in model else model + ":latest"
+    names = {m.get("name") for m in tags} | {m.get("model") for m in tags}
+    if want in names:
+        d.ok(f"model {model} is pulled")
+    else:
+        d.fail(f"model {model} is not pulled: ollama pull {model}")
+    return True
+
+
+def doc_tools(d):
+    for tool, why in OPTIONAL_TOOLS:
+        if shutil.which(tool):
+            d.ok(f"{tool} found ({why})")
+        else:
+            d.warn(f"{tool} not found: {why} unavailable")
+
+
+def doc_sensors(d, mod):
+    if mod is None:
+        d.warn("temperature sensors not checked (service imp.py not found)")
+        return
+    t = mod.temperatures()
+    has_gpu = shutil.which("nvidia-smi")
+    if t["cpu"] is not None:
+        d.ok(f"CPU temperature readable: {t['cpu']}C")
+    else:
+        d.warn(f"no CPU temperature in {mod.HWMON} (cpu_temp_c alerts won't fire)")
+    if t["gpu"] is not None:
+        d.ok(f"GPU temperature readable: {t['gpu']}C (amdgpu hwmon)")
+    elif has_gpu:
+        d.ok("GPU temperature via nvidia-smi")
+    else:
+        d.warn("no GPU temperature (no nvidia-smi, no amdgpu hwmon): gpu_temp_c alerts won't fire")
+
+
+def doc_plugin(d, mod):
+    manifest = PLUGIN_DIR / "manifest.json"
+    if not (manifest.is_file() and (PLUGIN_DIR / "imp.py").is_file() and (PLUGIN_DIR / "BarWidget.qml").is_file()):
+        d.fail(f"plugin not installed in {PLUGIN_DIR} (run ./install.sh)")
+        return
+    try:
+        mver = json.loads(manifest.read_text()).get("version")
+    except Exception as e:
+        d.fail(f"{manifest} unreadable: {type(e).__name__}")
+        return
+    sver = getattr(mod, "VERSION", None) if mod is not None else None
+    if sver and mver != sver:
+        d.fail(f"plugin manifest says {mver} but the service is {sver}; re-run ./install.sh")
+    else:
+        d.ok(f"plugin {mver} installed in {PLUGIN_DIR}")
+    if sver and sver != VERSION:
+        d.warn(f"this imp command is {VERSION}, the installed service is {sver}; re-run ./install.sh")
+
+
+def doc_widget(d):
+    if not SHELL_JSON.is_file():
+        d.warn(f"{SHELL_JSON} not found; can't check the bar layout")
+        return
+    try:
+        layout = json.loads(SHELL_JSON.read_text()).get("bar", {}).get("layout", {})
+    except Exception as e:
+        d.warn(f"{SHELL_JSON} unreadable ({type(e).__name__})")
+        return
+    placed = isinstance(layout, dict) and any(
+        (e == "imp" or (isinstance(e, dict) and e.get("id") == "imp"))
+        for sec in layout.values() if isinstance(sec, list) for e in sec)
+    if placed:
+        d.ok("widget is in the bar layout")
+    else:
+        d.warn("widget not in the bar layout (./install.sh --add-widget, or add it in the bar settings)")
+
+
+def doc_service(d):
+    """Returns True if the unit is active."""
+    if not shutil.which("systemctl"):
+        d.warn("systemctl not found; can't check imp.service")
+        return False
+    rc, enabled = systemctl("is-enabled", UNIT)
+    (d.ok if rc == 0 else d.fail)(f"{UNIT} enabled: {enabled or 'not installed'}"
+                                  + ("" if rc == 0 else " (systemctl --user enable --now imp.service)"))
+    rc, active = systemctl("is-active", UNIT)
+    (d.ok if rc == 0 else d.fail)(f"{UNIT} active: {active or 'not running'}"
+                                  + ("" if rc == 0 else " (see: imp logs)"))
+    rc2, _ = systemctl("is-active", "imp-familiar.service")
+    if rc2 == 0:
+        d.warn("imp-familiar.service is also running; two instances will duplicate lines")
+    return rc == 0
+
+
+def doc_state(d, active):
+    path = CACHE_DIR / "state.json"
+    if not path.exists():
+        (d.fail if active else d.warn)(f"{path} missing" + (" although the service is active" if active else
+                                                            " (the service writes it once it runs)"))
+        return {}
+    try:
+        st = json.loads(path.read_text())
+        assert isinstance(st, dict)
+    except Exception:
+        d.fail(f"{path} is not valid JSON")
+        return {}
+    age = time.time() - max(path.stat().st_mtime, float(st.get("updated") or 0))
+    if active and age > STATE_FRESH:
+        d.fail(f"state.json is {int(age // 60)} min old while the service is active (stuck? see: imp logs)")
+    else:
+        d.ok(f"state.json updated {int(age)} s ago")
+    missing = [k for k in STATE_KEYS if k not in st]
+    if missing:
+        (d.fail if active else d.warn)(f"state.json lacks {', '.join(missing)} (an older service? restart it)")
+    status = str(st.get("status") or "")
+    if status.startswith("error"):
+        d.warn(f"service status: {status}")
+    return st
+
+
+def doc_cache(d):
+    target = CACHE_DIR if CACHE_DIR.exists() else CACHE_DIR.parent
+    if not target.exists():
+        d.warn(f"{CACHE_DIR} doesn't exist yet and neither does its parent")
+        return
+    if not CACHE_DIR.exists():
+        (d.ok if os.access(target, os.W_OK) else d.fail)(f"{CACHE_DIR} will be created ({target} "
+                                                         + ("writable)" if os.access(target, os.W_OK) else "not writable)"))
+        return
+    import tempfile
+    try:
+        with tempfile.NamedTemporaryFile(dir=CACHE_DIR, prefix=".doctor-", delete=True):
+            pass
+        d.ok(f"cache dir writable: {CACHE_DIR}")
+    except OSError as e:
+        d.fail(f"cache dir not writable: {CACHE_DIR} ({e.strerror})")
+
+
+def doc_presence(d, st, model, reachable):
+    if not st:
+        return
+    muted, quiet, present = st.get("muted"), st.get("quiet"), st.get("present")
+    if muted or quiet or present is False:
+        why = "muted" if muted else "quiet hours" if quiet else "away (idle, nothing playing)"
+        d.ok(f"presence: {why}: no automatic Ollama calls, model unloaded (menu clicks still work)")
+        if reachable:
+            try:
+                running = _http_json("/api/ps").get("models") or []
+                want = model if ":" in model else model + ":latest"
+                if any(want in (m.get("name"), m.get("model")) for m in running):
+                    d.warn(f"{model} is loaded although the imp is {why.split(' ')[0]} "
+                           "(a recent click, or another app using it)")
+            except Exception:
+                pass
+    else:
+        d.ok("presence: present; one attempt every gap_seconds")
 
 
 def cmd_doctor(_):
-    v = sys.version_info
-    (_ok if v >= (3, 11) else _warn)(f"python {v.major}.{v.minor} (3.11+ needed for tomllib)")
-    if Path("/usr/bin/python3").exists():
-        _ok("/usr/bin/python3 exists (used by the service)")
-    else:
-        _warn("/usr/bin/python3 missing; edit ExecStart in the unit")
-    (_ok if shutil.which("ollama") else _warn)("ollama binary" + ("" if shutil.which("ollama") else " not found"))
+    d = Doctor()
+    d.check("python", doc_python)
+    mod, path = service_module()
+    if mod is None:
+        d.warn("service imp.py not found or not importable; some checks are skipped")
+    d.check("config", doc_config, mod)
     model = configured_model()
-    try:
-        with urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=3) as r:
-            tags = json.loads(r.read(1 << 20)).get("models") or []
-        _ok(f"ollama server answers at {OLLAMA}")
-        want = model if ":" in model else model + ":latest"
-        names = {m.get("name") for m in tags} | {m.get("model") for m in tags}
-        if want in names:
-            _ok(f"model {model} is installed")
-        else:
-            _warn(f"model {model} not installed: ollama pull {model}")
-    except Exception:
-        _warn(f"ollama server not reachable at {OLLAMA} (systemctl enable --now ollama?)")
-    if (CONF_DIR / "config.toml").exists():
-        try:
-            import tomllib
-            with open(CONF_DIR / "config.toml", "rb") as f:
-                tomllib.load(f)
-            _ok(f"config {CONF_DIR / 'config.toml'}")
-        except Exception as e:
-            _warn(f"config.toml does not parse: {e}")
-    else:
-        _warn(f"no {CONF_DIR / 'config.toml'} (defaults are used)")
-    if (CONF_DIR / "about.md").exists():
-        _ok("about.md present")
-    else:
-        _info("no about.md yet: `imp init` creates one from the example")
-    for tool, why in (("hyprctl", "window titles / focused app"),
-                      ("pactl", "audio playing counts as presence"),
-                      ("busctl", "MPRIS players count as presence"),
-                      ("nvidia-smi", "GPU stats (optional; other GPUs are skipped)"),
-                      ("checkupdates", "pending package updates (optional)")):
-        if shutil.which(tool):
-            _ok(f"{tool} ({why})")
-        else:
-            _warn(f"{tool} not found: {why} disabled")
-    if (PLUGIN_DIR / "manifest.json").exists() and (PLUGIN_DIR / "imp.py").exists():
-        _ok(f"plugin installed in {PLUGIN_DIR}")
-    else:
-        _warn(f"plugin not found in {PLUGIN_DIR} (run install.sh)")
-    try:
-        layout = json.loads(SHELL_JSON.read_text()).get("bar", {}).get("layout", {})
-        placed = any((e == "imp" or (isinstance(e, dict) and e.get("id") == "imp"))
-                     for sec in layout.values() if isinstance(sec, list) for e in sec)
-        if placed:
-            _ok("widget is in the bar layout")
-        else:
-            _warn("widget not in the bar layout (./install.sh --add-widget, or add it in the bar settings)")
-    except Exception:
-        _warn(f"could not read {SHELL_JSON} to check the bar layout")
-    rc, enabled = systemctl("is-enabled", UNIT)
-    (_ok if rc == 0 else _warn)(f"{UNIT} {enabled or 'not installed'}")
-    rc, active = systemctl("is-active", UNIT)
-    (_ok if rc == 0 else _warn)(f"{UNIT} {active or 'not running'}")
-    st = state().get("status")
-    if st:
-        (_ok if st == "ok" else _warn)(f"service status: {st}")
-    rc, _ = systemctl("is-active", "imp-familiar.service")
-    if rc == 0:
-        _warn("imp-familiar.service is also running; two instances will duplicate lines")
-    return 0
+    reachable = d.check("ollama", doc_ollama, model)
+    d.check("tools", doc_tools)
+    d.check("sensors", doc_sensors, mod)
+    d.check("plugin", doc_plugin, mod)
+    d.check("widget", doc_widget)
+    active = d.check("service", doc_service)
+    st = d.check("state", doc_state, bool(active))
+    d.check("cache", doc_cache)
+    d.check("presence", doc_presence, st, model, bool(reachable))
+    if not (CONF_DIR / "about.md").exists():
+        print("note  no about.md yet: `imp init` creates one from the example")
+    c = d.counts
+    print(f"\n{c['ok']} ok, {c['warn']} warnings, {c['fail']} failures")
+    return 1 if c["fail"] else 0
 
 
 def cmd_version(_):
@@ -332,10 +553,10 @@ COMMANDS = {
     "like": (cmd_like, "like the current line (liked.md, used as examples)"),
     "dislike": (cmd_dislike, "never again (disliked.md) and replace the line"),
     "more": (cmd_more, "ask for a longer explanation of the current line"),
-    "logs": (cmd_logs, "follow the service journal"),
+    "logs": (cmd_logs, "follow the service journal; extra args go to journalctl (imp logs -p warning)"),
     "restart": (cmd_restart, "restart imp.service"),
     "config": (cmd_config, "print the config dir"),
-    "doctor": (cmd_doctor, "check Ollama, the model, tools, widget and service"),
+    "doctor": (cmd_doctor, "health check: config, Ollama, model, tools, sensors, plugin, widget, service, state"),
     "refresh-prompt": (cmd_refresh_prompt, "print the frontier-model refresh prompt (REFRESH.md)"),
     "init": (cmd_init, "create about.md and context/*.md from the examples, if missing"),
     "version": (cmd_version, "print the version"),
