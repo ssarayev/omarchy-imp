@@ -13,7 +13,8 @@ messenger of the gods who now lives in a narrow apartment between the clock and 
 
 ## Features
 
-- **One line at a time**, in the bar, readable over any wallpaper. Hover for the last few lines.
+- **One line at a time**, in the bar, readable over any wallpaper, next to a small pixel-art imp
+  drawn in your theme's colors. Hover for the last few lines, click for a menu.
 - **Knows what's going on**: focused app and git project, browser tab titles, music, today's
   commits, Obsidian notes edited today (optional), system load, theme changes, coding-agent usage
   limits, time away. Each signal can be turned off.
@@ -76,30 +77,71 @@ Environment: `IMP_MODEL` (model if `config.toml` doesn't set one), `IMP_OLLAMA` 
 
 Widget settings (in the bar's widget settings / `shell.json`): `maxWidth` (640), `screen`
 ("" = all screens, otherwise a substring of the monitor name, model or manufacturer), `pillOpacity`
-(0.78), `idleSeconds` (300).
+(0.78), `idleSeconds` (300), `iconScale` (1; 2 doubles the icon for tall bars), `iconColor`
+(`"accent"`, or `"foreground"` to draw the imp in the header's text color).
 
 ## Bar controls
 
 | Action | Effect |
 |---|---|
-| Click | new line now |
-| Middle-click | like: ◆ becomes ♥, the line goes to `liked.md` and becomes an example |
+| Click | open / close the menu |
+| Middle-click | like: a brief glow, the line goes to `liked.md` and becomes an example |
 | Shift-click | never again: goes to `disliked.md`, the line is replaced |
-| Right-click | mute / unmute |
+| Right-click | mute / unmute (until you unmute) |
 | Hover | the last few lines |
 
-The same from a terminal: `imp poke`, `imp like`, `imp dislike`, `imp mute`, `imp unmute`,
+The menu shows the full current line and how long ago it was said, plus:
+
+| Button | Effect |
+|---|---|
+| New line | ask for a new line now |
+| Copy | copy the line to the clipboard (`wl-copy`) |
+| Like / Dislike | same as middle-click / shift-click |
+| Mute 1h / Unmute | silence the imp for an hour, or lift any mute |
+| Tell me more | a 2-4 sentence explanation of the line from the local model, shown in the menu |
+
+The same from a terminal: `imp poke`, `imp like`, `imp dislike`, `imp more`, `imp mute`,
+`imp mute 1h` (also `30m`, `1h30m`, or plain minutes: `imp mute 45`), `imp unmute`,
 plus `imp status`, `imp logs`, `imp restart`, `imp doctor`, `imp help`.
+
+### What the icon shows
+
+| State | Look |
+|---|---|
+| Present | full color |
+| Away (no input, nothing playing) | dimmed; the line stays visible |
+| Thinking (a model call is running) | a slow, soft pulse |
+| Muted or quiet hours | faint, and the line is hidden |
+| Error (e.g. Ollama unreachable) | drawn in the bar's urgent color |
+
+If several apply, the first in this order wins: error, muted/quiet, thinking, away, present.
 
 ## How it works
 
 - **Two parts.** `imp.py` is a small systemd user service that watches the desktop and talks to
   Ollama. The QML widget only reads `~/.cache/omarchy-imp/state.json` and touches files there
-  (`poke`, `muted`, `like`, `dislike`, `idle`). The model never runs inside the shell.
+  (`poke`, `more`, `muted`, `like`, `dislike`, `idle`). The model never runs inside the shell.
+- **State.** Besides the line and history, `state.json` carries the flags the widget draws:
+  `present`, `quiet`, `muted`, `muted_until`, `status` (`ok`, `thinking` during a model call, or
+  `error: ...`), `version`, and the last `more` answer. The service rewrites it whenever one of
+  these changes, not only when there's a new line.
+- **The icon.** A 16x14 pixel-art imp, embedded in the widget and drawn at whole pixels. Its five
+  tones come from the same colors the header uses, so it follows theme changes live: the base is
+  the theme accent; the light tone mixes in the bar text color; the dark and shade tones mix in
+  the bar background; the eyes and mouth are the bar background itself. The source pixels live in
+  `assets/imp-sprite.json` (also a 25x20 version for logos); `tests/smoke.sh` checks the widget's
+  copy matches.
+- **Mute.** The `muted` file being present means muted. Empty means until you unmute; a unix
+  timestamp means until then, after which the service removes the file by itself.
+- **Tell me more.** The widget touches `more`; the service asks the model for a short, factual
+  explanation of the current line (same persona, `think: false`, "I'm not sure" rather than
+  guessing) and stores it in `state.json`. It's user-initiated, so like a click for a new line it
+  also works while away or muted, at most once every 20 seconds.
 - **Presence.** You're present if you used the keyboard or mouse in the last 5 minutes, *or*
   audio/video is actually playing (watching a film hands-off counts). While away, muted, or in
-  quiet hours (default 02:00-08:00) there are **no Ollama calls** and the model is unloaded once
-  (`keep_alive 0`) to free the VRAM. A click still forces one line.
+  quiet hours (default 02:00-08:00) there are **no automatic Ollama calls** and the model is
+  unloaded once (`keep_alive 0`) to free the VRAM. A new line or "tell me more" from the menu
+  still makes one call; the model is unloaded again right after.
 - **Cadence.** One attempt every `gap_seconds` (60) while present. Coming back from a break of 10+
   minutes gets a welcome-back line sooner.
 - **Line modes.** Each attempt picks a kind by weight: tangent 35, lore 20, nudge 20, status 15,
@@ -161,23 +203,19 @@ different files, so you can use both.
 - **Logs**: `imp logs` (`journalctl --user -u imp -f`). Every Ollama call and every line is logged.
 - **Widget not showing**: check it's in the bar layout (`imp doctor`), the `screen` widget setting
   is empty or matches your monitor, then `omarchy restart shell`.
-- **◆ is red / "error: ollama unreachable"**: Ollama isn't running (`systemctl enable --now ollama`).
+- **The imp turns the urgent color / "error: ollama unreachable"**: Ollama isn't running (`systemctl enable --now ollama`).
   The imp retries with backoff and recovers by itself.
 - **Empty or no lines with a thinking model**: make sure your Ollama is recent enough to honour
   `think: false`, or use a non-reasoning model.
 - **It's quiet**: it stays silent when no candidate is good enough, when you're away, muted, or in
-  quiet hours. Click it to force a line.
+  quiet hours. Click it and choose "New line" to force one.
 
 ## Roadmap
 
-- **Look.** Its own theme-colored imp icon, with subtle states: dim when you're
-  away, a soft pulse while it thinks, and a muted look during quiet hours.
 - **Smarter lines.** Context-aware triggers (active window title, git branch,
   failed builds, high temperatures). Write more candidates and let a judge keep
   only the strong ones, skip a turn rather than show a weak line, and keep a
   short memory of recent topics so it doesn't repeat itself.
-- **Click menu.** Click for the full line plus actions: copy, like or dislike,
-  mute for an hour, and "tell me more" for a longer explanation from the model.
 - **Polish and trust.** Documented config defaults, stronger `imp doctor` health
   checks, clearer logs, versioned releases, an AUR package, and an explicit
   privacy note that everything stays local.

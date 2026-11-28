@@ -292,5 +292,5 @@ fi
 step "Next steps"
 say "  1. imp init            create about.md and context/*.md, then edit their placeholders"
 say "  2. imp doctor          check Ollama, the model, tools and the service"
-say "  3. Click the widget for a new line; hover for the last few"
+say "  3. Click the imp for its menu (new line, copy, like, mute 1h, tell me more); hover for the last few lines"
 say "  Keep it fresh: see REFRESH.md (imp refresh-prompt)"

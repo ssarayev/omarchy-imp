@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 UNIT = "imp.service"
 HOME = Path.home()
 
@@ -75,14 +76,15 @@ def template(rel):
 def cmd_status(_):
     _, active = systemctl("is-active", UNIT)
     s = state()
-    muted = (CACHE_DIR / "muted").exists()
+    muted, until = mute_info()
     at = s.get("at") or 0
     ago = f" ({int((time.time() - at) / 60)} min ago)" if at else ""
     print(f"service:    {active or 'unknown (no systemctl?)'}")
     print(f"line:       {s.get('line') or '-'}{ago}")
     print(f"mode:       {s.get('mode') or '-'}")
     print(f"status:     {s.get('status') or '-'}")
-    print(f"muted:      {'yes' if muted else 'no'}")
+    until_txt = f" until {time.strftime('%H:%M', time.localtime(until))}" if until else ""
+    print(f"muted:      {'yes' + until_txt if muted else 'no'}")
     print(f"model:      {s.get('model') or configured_model()}")
     print(f"config dir: {CONF_DIR}")
     print(f"cache dir:  {CACHE_DIR}")
@@ -95,9 +97,59 @@ def cmd_poke(_):
     return 0
 
 
-def cmd_mute(_):
-    touch("muted")
-    print("muted")
+def parse_duration(text):
+    """'1h', '30m', '90s', '1h30m' or plain minutes ('45') -> seconds; None if invalid."""
+    t = str(text or "").strip().lower()
+    if re.fullmatch(r"\d+", t):
+        secs = int(t) * 60
+    else:
+        m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", t)
+        if not t or not m:
+            return None
+        h, mi, se = (int(x or 0) for x in m.groups())
+        secs = h * 3600 + mi * 60 + se
+    return secs if 0 < secs <= 7 * 86400 else None
+
+
+def mute_info():
+    """(muted, until): an empty muted file = until unmuted (until 0), a timestamp = until then."""
+    try:
+        text = (CACHE_DIR / "muted").read_text(errors="replace")[:64].strip()
+    except OSError:
+        return False, 0
+    if not text:
+        return True, 0
+    try:
+        until = int(float(text))
+    except ValueError:
+        return True, 0
+    if until <= time.time():
+        return False, 0      # expired; the service removes the file on its next tick
+    return True, until
+
+
+def cmd_mute(args):
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    path = CACHE_DIR / "muted"
+    if not args:
+        path.write_text("")          # empty file: muted until `imp unmute`
+        print("muted (until `imp unmute`)")
+        return 0
+    secs = parse_duration(args[0])
+    if secs is None:
+        print(f"imp: can't read duration '{args[0]}' (try 1h, 30m or a number of minutes)", file=sys.stderr)
+        return 2
+    until = int(time.time()) + secs
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(str(until))
+    tmp.replace(path)
+    print(f"muted until {time.strftime('%H:%M', time.localtime(until))}")
+    return 0
+
+
+def cmd_more(_):
+    touch("more")
+    print("asked for more about the current line; the answer shows in the bar's click menu")
     return 0
 
 
@@ -275,10 +327,11 @@ def cmd_version(_):
 COMMANDS = {
     "status": (cmd_status, "service state, current line, mode, status, model, config dir"),
     "poke": (cmd_poke, "ask for a new line now"),
-    "mute": (cmd_mute, "silence the imp (no Ollama calls)"),
+    "mute": (cmd_mute, "silence the imp (no Ollama calls); `mute 1h`, `mute 30m`, `mute 45` for a while"),
     "unmute": (cmd_unmute, "let it talk again"),
     "like": (cmd_like, "like the current line (liked.md, used as examples)"),
     "dislike": (cmd_dislike, "never again (disliked.md) and replace the line"),
+    "more": (cmd_more, "ask for a longer explanation of the current line"),
     "logs": (cmd_logs, "follow the service journal"),
     "restart": (cmd_restart, "restart imp.service"),
     "config": (cmd_config, "print the config dir"),

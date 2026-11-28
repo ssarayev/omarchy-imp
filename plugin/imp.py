@@ -28,10 +28,13 @@ Everything you'd want to change lives in ~/.config/omarchy-imp/
 Files named *.example.md are templates and are ignored.
 
 Runtime files in ~/.cache/omarchy-imp/ (IMP_CACHE_DIR, or $XDG_CACHE_HOME/omarchy-imp):
-  state.json      latest line + history (the widget reads it)
+  state.json      latest line + history + flags (present, quiet, muted,
+                  muted_until, status, more); the widget reads it
   day-*.json      the day log (kept for 7 days)
   poke            touch for a new line now
-  muted           while it exists, the imp stays silent
+  more            touch to ask for a longer explanation of the current line
+  muted           while it exists, the imp stays silent; empty = until unmuted,
+                  a unix timestamp = until then (the file is removed on expiry)
   idle            written by the widget after 5 min without input (away only
                   if nothing is playing either)
   like / dislike  written by the widget to rate the current line
@@ -55,7 +58,7 @@ import urllib.request
 from datetime import datetime, date
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 HOME = Path.home()
 
 
@@ -72,6 +75,7 @@ STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state")
 STATE_FILE = OUT_DIR / "state.json"
 POKE_FILE, MUTE_FILE, IDLE_FILE = OUT_DIR / "poke", OUT_DIR / "muted", OUT_DIR / "idle"
 LIKE_FILE, DISLIKE_FILE = OUT_DIR / "like", OUT_DIR / "dislike"
+MORE_FILE = OUT_DIR / "more"
 SELF_REFRESH_STAMP = OUT_DIR / "self-refresh-at"
 SELF_FRESH_FILE = CONF_DIR / "context" / "self-fresh.md"
 SELF_FRESH_HEADER = "# written by imp self-refresh, safe to delete"
@@ -87,6 +91,8 @@ SLOW_EVERY = 5 * 60       # commits / notes refresh
 AWAY_NOTE_EVERY = 10 * 60  # how often to repeat "still away" in the journal
 MEDIA_TICKS = 2           # media alone must play this many ticks to end an absence
 BACKOFF_MAX = 10 * 60     # longest wait between retries while Ollama is failing
+MORE_EVERY = 20           # "tell me more" at most this often (seconds)
+MORE_LEN = 700            # longest "tell me more" answer kept
 
 DEFAULTS = {
     "model": os.environ.get("IMP_MODEL") or "gemma3:12b",
@@ -235,6 +241,37 @@ def in_quiet_hours(cfg):
     if a == b:
         return False
     return a <= h < b if a < b else (h >= a or h < b)
+
+
+def parse_mute(text, now):
+    """Contents of the muted file -> (muted, until). Empty (or unreadable as a
+    number) means muted until unmuted, until = 0. A unix timestamp means muted
+    until then; once it has passed the result is (False, 0)."""
+    text = (text or "").strip()
+    if not text:
+        return True, 0
+    try:
+        until = float(text)
+    except ValueError:
+        return True, 0     # not a number: treat like the old touch-to-mute file
+    if until != until or until <= now:   # NaN or expired
+        return False, 0
+    return True, int(until)
+
+
+def mute_state(now=None):
+    """(muted, until) from the muted file. An expired timed mute deletes the file."""
+    try:
+        text = MUTE_FILE.read_text(errors="replace")[:64]
+    except FileNotFoundError:
+        return False, 0
+    except OSError:
+        return True, 0
+    muted, until = parse_mute(text, time.time() if now is None else now)
+    if not muted:
+        MUTE_FILE.unlink(missing_ok=True)
+        say("timed mute expired, unmuted")
+    return muted, until
 
 
 # --------------------------------------------------------------- collectors
@@ -1047,6 +1084,46 @@ def generate(cfg, s, log, reasons, history, forced):
     return good[min(max(i, 1), len(good)) - 1], mode
 
 
+# ------------------------------------------------------------ tell me more
+
+MORE_RULES = """The user asked you to say a little more about your last line.
+Write 2 to 4 short sentences that explain or expand on it: factual, kind and useful, in your persona's voice.
+Only state things you are confident are true; if you are unsure, say "I'm not sure" rather than inventing anything.
+Never joke about, tease or mock the user or what they do. No questions, no emojis, no exclamation marks, no lists, no headings."""
+
+
+def more_prompt(cfg, line, mode=""):
+    """(system, prompt) for a "tell me more" request about `line`."""
+    persona = text_file(CONF_DIR / "persona.md", 4000, 40) or FALLBACK_PERSONA
+    me = text_file(CONF_DIR / "about.md", 2000, 15)
+    parts = []
+    if me:
+        parts.append(f"About the user:\n{me}")
+    parts.append(f"Your last line{f' (a {mode} line)' if mode else ''}:\n{line}")
+    parts.append("Say a little more about it in 2 to 4 sentences, nothing else.")
+    return persona + "\n\n" + MORE_RULES, "\n\n".join(parts)
+
+
+def clean_more(raw):
+    """Plain prose: no control characters or markup, questions dropped, at most
+    4 sentences and MORE_LEN characters."""
+    text = re.sub(r"[\x00-\x1f<>]+", " ", str(raw or ""))
+    text = re.sub(r"(\*\*|__|`|^#+\s*)", "", text)
+    text = re.sub(r"\s+", " ", text).strip().replace("!", ".")
+    sentences = [s.strip() for s in re.split(r"(?<=[.?…])\s+", text) if s.strip()]
+    kept = [s for s in sentences if not s.endswith("?")][:4]
+    out = " ".join(kept)
+    if len(out) > MORE_LEN:
+        out = out[:MORE_LEN - 1].rsplit(" ", 1)[0] + "…"
+    return out
+
+
+def tell_more(cfg, line, mode=""):
+    system, prompt = more_prompt(cfg, line, mode)
+    raw = ollama(cfg["model"], system, prompt, 260, 0.5, keep_alive(cfg), "tell me more")
+    return clean_more(raw) or "I'm not sure what else to add about that one."
+
+
 # ------------------------------------------------------------ self-refresh
 
 SELF_REFRESH_SYSTEM = ("You write short factual notes. Only state facts you are highly confident are true. "
@@ -1149,17 +1226,42 @@ def self_refresh(cfg, log):
 
 # --------------------------------------------------------------------- main
 
-_run = {"status": "ok", "model": "", "error": None, "fails": 0, "retry_at": 0.0}
+_run = {"status": "ok", "model": "", "error": None, "fails": 0, "retry_at": 0.0,
+        "present": True, "quiet": False, "more": None, "flags": None}
+
+
+def state_flags():
+    """The flags the widget shows. Compared each tick so state.json is rewritten
+    when one of them changes, even without a new line."""
+    muted, until = mute_state()
+    return {"present": bool(_run["present"]), "quiet": bool(_run["quiet"]),
+            "muted": muted, "muted_until": until}
 
 
 def write_state(history, status=None):
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     last = history[-1] if history else {}
+    flags = state_flags()
+    _run["flags"] = flags
     write_json(STATE_FILE, {
         "line": last.get("line", ""), "at": last.get("at", 0), "mode": last.get("mode", ""),
         "rating": last.get("rating", ""), "status": status or _run["status"],
-        "muted": MUTE_FILE.exists(), "model": _run["model"], "version": VERSION,
+        **flags, "more": _run["more"], "model": _run["model"], "version": VERSION,
         "history": history[-HISTORY:]})
+
+
+def thinking(history):
+    """Tell the widget a generation call is about to start."""
+    _run["status"] = "thinking"
+    write_state(history)
+
+
+def load_more():
+    """The last "tell me more" answer from a previous run, if it looks sane."""
+    m = (read_json(STATE_FILE) or {}).get("more")
+    if isinstance(m, dict) and isinstance(m.get("for"), str) and isinstance(m.get("text"), str):
+        return {"for": m["for"], "text": m["text"][:MORE_LEN], "at": int(num(m.get("at")) or 0)}
+    return None
 
 
 def ollama_ok():
@@ -1205,11 +1307,12 @@ def main():
     log = DayLog()
     watch = Watcher(log)
     last_attempt, pending, urgent = 0.0, [], False
-    was_muted, last_save = MUTE_FILE.exists(), 0.0
+    last_save, last_more = 0.0, 0.0
     was_present, away_note = None, 0.0
     maybe_loaded = True     # a previous run may have left the model resident
     cfg = config()
-    _run["model"] = cfg["model"]
+    _run.update(model=cfg["model"], present=not IDLE_FILE.exists(), quiet=in_quiet_hours(cfg),
+                more=load_more())
     write_state(history)
     say(f"started {VERSION} (model {cfg['model']}, config {CONF_DIR})")
 
@@ -1230,10 +1333,36 @@ def main():
             say("still away, no ollama calls")
             away_note = time.time()
 
-        muted = MUTE_FILE.exists()
-        if muted != was_muted:
-            was_muted = muted
+        quiet_hours = in_quiet_hours(cfg)
+        _run.update(present=present, quiet=quiet_hours)
+        if state_flags() != _run["flags"]:    # presence, quiet hours or mute changed
             write_state(history)
+        muted = _run["flags"]["muted"]
+
+        # "Tell me more" is user initiated, so it runs even while away, muted or in
+        # quiet hours, like a poke, but at most once every MORE_EVERY seconds. A
+        # request that comes too soon waits in place until it's allowed.
+        if MORE_FILE.exists() and time.time() - last_more >= MORE_EVERY:
+            MORE_FILE.unlink(missing_ok=True)
+            last_more = time.time()
+            if history:
+                target = history[-1]
+                maybe_loaded = True
+                say("tell me more…")
+                thinking(history)
+                try:
+                    text = tell_more(cfg, target["line"], target.get("mode", ""))
+                    ollama_ok()
+                    _run["more"] = {"for": target["line"], "text": text, "at": int(time.time())}
+                    say(f"more: {text}")
+                    write_state(history)
+                except OllamaError as e:
+                    ollama_failed(str(e), cfg["gap_seconds"])
+                    write_state(history)
+                except Exception as e:
+                    say(f"tell me more failed: {type(e).__name__}: {e}")
+                    _run["status"] = "ok" if not _run["error"] else f"error: {_run['error']}"
+                    write_state(history, status=f"error: {type(e).__name__}")
 
         poked = POKE_FILE.exists()
         POKE_FILE.unlink(missing_ok=True)
@@ -1252,7 +1381,6 @@ def main():
         # While Ollama is failing, automatic attempts wait for the backoff; pokes don't.
         now = time.time()
         since = now - last_attempt
-        quiet_hours = in_quiet_hours(cfg)
         auto = present and not muted and not quiet_hours
         backing_off = now < _run["retry_at"]
         should = poked or (auto and not backing_off
@@ -1261,6 +1389,7 @@ def main():
             last_attempt = now          # stamped at the start so a slow call can't chain another
             maybe_loaded = True
             say("poked, generating…" if poked else "present, generating…")
+            thinking(history)
             try:
                 line, mode = generate(cfg, cur, log, pending[-4:], history, forced=poked)
                 ollama_ok()
@@ -1274,6 +1403,7 @@ def main():
                 write_state(history)
             except Exception as e:
                 say(f"generate failed: {type(e).__name__}: {e}")
+                _run["status"] = "ok" if not _run["error"] else f"error: {_run['error']}"
                 write_state(history, status=f"error: {type(e).__name__}")
             pending, urgent = [], False
         elif auto and not backing_off and self_refresh_due(cfg):
@@ -1321,8 +1451,13 @@ def dry_run():
     print(f"persona:      {'persona.md' if text_file(CONF_DIR / 'persona.md') else 'built-in fallback'}")
     print(f"about.md:     {'yes' if text_file(CONF_DIR / 'about.md') else 'no'}")
     print(f"context:      {', '.join(ctx) if ctx else 'none'}")
+    try:   # read-only: an expired timed mute is reported, not deleted
+        muted, until = parse_mute(MUTE_FILE.read_text(errors="replace")[:64], time.time())
+    except OSError:
+        muted, until = False, 0
+    muted_txt = f"until {datetime.fromtimestamp(until):%H:%M}" if until else str(muted)
     print(f"present:      {s['present']} ({s['presence']})   quiet hours: {in_quiet_hours(cfg)}   "
-          f"muted: {MUTE_FILE.exists()}")
+          f"muted: {muted_txt}")
     print(f"cadence:      every {cfg['gap_seconds']:.0f}s while present, {p['n']} candidates")
     print(f"self-refresh: {'on, every %sh' % r.get('self_refresh_hours', 24) if r.get('self_refresh') else 'off'}"
           + (" (skipped in dry run)" if r.get("self_refresh") else ""))
@@ -1359,6 +1494,8 @@ def once():
     s = snapshot(cfg, log)
     reasons, _ = Watcher(log).events(s)
     history = load_history()
+    _run.update(present=s["present"], quiet=in_quiet_hours(cfg), more=load_more())
+    thinking(history)
     try:
         line, mode = generate(cfg, s, log, reasons, history, forced=True)
     except OllamaError as e:
@@ -1366,6 +1503,7 @@ def once():
         write_state(history)
         say(str(e))
         return 1
+    _run["status"] = "ok"
     if line:
         history.append({"line": line, "at": int(time.time()), "mode": mode})
     write_state(history[-HISTORY:])

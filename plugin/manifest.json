@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "imp",
   "name": "Imp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "ssarayev",
   "license": "MIT",
   "description": "A small, kind familiar that lives in the bar and offers helpful notes, system status and interesting facts, using a local Ollama model.",
@@ -12,7 +12,7 @@
   },
   "barWidget": {
     "displayName": "Imp",
-    "description": "One helpful line from a local model. Click for a new line, middle-click to like, shift-click to never see it again, right-click to mute.",
+    "description": "A theme-colored pixel imp with one helpful line from a local model. Click for a menu (full line, new line, copy, like, dislike, mute 1h, tell me more), middle-click to like, shift-click to never see a line again, right-click to mute or unmute.",
     "category": "AI",
     "allowMultiple": false,
     "defaultSection": "right",
@@ -20,7 +20,9 @@
       "maxWidth": 640,
       "screen": "",
       "pillOpacity": 0.78,
-      "idleSeconds": 300
+      "idleSeconds": 300,
+      "iconScale": 1,
+      "iconColor": "accent"
     }
   }
 }

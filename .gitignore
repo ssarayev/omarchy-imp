@@ -23,6 +23,7 @@ self-refresh-at
 /idle
 /like
 /dislike
+/more
 
 # Python, backups, secrets, logs
 __pycache__/
