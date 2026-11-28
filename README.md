@@ -170,12 +170,19 @@ different files, so you can use both.
 
 ## Roadmap
 
-- More signals (calendar, terminal commands, editor file names)
-- Support for bars and compositors beyond Omarchy/Hyprland
-- Persona packs
-- A real screenshot / GIF
-- AUR package
-- Better self-refresh quality (fact checking, deduplication across runs)
+- **Look.** Its own theme-colored imp icon, with subtle states: dim when you're
+  away, a soft pulse while it thinks, and a muted look during quiet hours.
+- **Smarter lines.** Context-aware triggers (active window title, git branch,
+  failed builds, high temperatures). Write more candidates and let a judge keep
+  only the strong ones, skip a turn rather than show a weak line, and keep a
+  short memory of recent topics so it doesn't repeat itself.
+- **Click menu.** Click for the full line plus actions: copy, like or dislike,
+  mute for an hour, and "tell me more" for a longer explanation from the model.
+- **Polish and trust.** Documented config defaults, stronger `imp doctor` health
+  checks, clearer logs, versioned releases, an AUR package, and an explicit
+  privacy note that everything stays local.
+- **Presentation.** A screenshot and a demo GIF, a logo, a changelog, and CI
+  that runs the tests and `tests/smoke.sh`.
 
 ## Contributing / License
 
