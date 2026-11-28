@@ -1,9 +1,13 @@
 # omarchy-imp
 
+<p align="center">
+  <img src="assets/imp-logo.png" alt="omarchy-imp logo: a small pixel-art imp" width="160">
+</p>
+
 **A kind, useful local-LLM familiar for your Omarchy / Hyprland bar.**
 
-<!-- TODO: screenshot -->
-*Screenshot coming soon: a small pill in the bar reading "GPU at 85%, 72C. Plenty of headroom left."*
+<!-- screenshot -->
+*Screenshot: coming soon (`assets/screenshot.png`): a small pill in the bar reading "GPU at 85%, 72C. Plenty of headroom left."*
 
 The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
 helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
@@ -15,12 +19,16 @@ messenger of the gods who now lives in a narrow apartment between the clock and 
 
 - **One line at a time**, in the bar, readable over any wallpaper, next to a small pixel-art imp
   drawn in your theme's colors. Hover for the last few lines, click for a menu.
-- **Knows what's going on**: focused app and git project, browser tab titles, music, today's
-  commits, Obsidian notes edited today (optional), system load, theme changes, coding-agent usage
-  limits, time away. Each signal can be turned off.
+- **Knows what's going on**: focused app, window title, git project and branch, browser tab titles,
+  music, today's commits, Obsidian notes edited today (optional), system load and temperatures,
+  theme changes, coding-agent usage limits, time away. Each signal can be turned off.
+- **Context-aware**: switching to another app or project, a CPU or GPU running hot, or a failing
+  command in the focused terminal steers the *next* line's topic, without adding extra lines.
 - **Five kinds of line** with weights you set: tangent (true facts), lore, nudge, status (system numbers), callback. No jokes or teasing about you, by design.
-- **Picky**: writes several candidates, filters out dull or repetitive ones, lets the model pick
-  the best, or stays silent if nothing is worth saying.
+- **Picky**: writes four candidates, filters out dull or repetitive ones, has the model score each
+  1-10, and stays silent rather than show a weak line.
+- **Doesn't repeat itself**: remembers the topics of recent lines for a few hours and avoids them.
+- **Private by default**: everything stays local; window titles never reach the logs or disk.
 - **Learns your taste**: middle-click to like (becomes an example), shift-click for "never again".
 - **Kind to your GPU**: no calls while you're away or in quiet hours, and the model is unloaded.
 - **Keeps itself fresh**: a ready-made prompt for your coding agent to refresh its context, plus
@@ -64,7 +72,7 @@ Lines starting with `#` are ignored; files named `*.example.md` are templates an
 
 | File | What it is |
 |---|---|
-| `config.toml` | model, cadence (`gap_seconds`), quiet hours, candidates, line weights, signals, refresh |
+| `config.toml` | model, cadence, quiet hours, candidates, scoring, topic memory, debug, line weights, signals, triggers, refresh (every key is documented in [`config/config.example.toml`](config/config.example.toml)) |
 | `persona.md` | who the imp is and how it talks (default: Imp) |
 | `about.md` | who you are, so the imp can be useful (first ~15 lines used) |
 | `context/*.md` | short notes: `projects`, `interests`, `callbacks`, `lore`, ... one or two per line (first ~12 lines each) |
@@ -72,8 +80,25 @@ Lines starting with `#` are ignored; files named `*.example.md` are templates an
 | `liked.md` | lines you liked; used as examples of your taste |
 | `disliked.md` | lines you hated; similar lines are filtered out |
 
+The main settings in `config.toml` (defaults shown):
+
+| Key | Default | What it does |
+|---|---|---|
+| `model` | `"gemma3:12b"` | the Ollama model |
+| `gap_seconds` | `60` | one attempt this often while you're present |
+| `quiet_start` / `quiet_end` | `2` / `8` | no automatic lines between these hours |
+| `candidates` | `4` | lines written per attempt (1-8) |
+| `min_score` | `6` | below this judge score (1-10) the turn stays silent; a click shows the best anyway |
+| `topic_memory` | `15` | recent topics remembered (6 h) and avoided; `0` turns it off |
+| `debug` | `false` | log titles, prompts and raw replies (also `IMP_DEBUG=1`) |
+| `[modes]` | see file | weights of the five kinds of line |
+| `[signals]` | all on except Obsidian | what the imp may look at |
+| `[triggers]` | `focus_change = true`, `cpu_temp_c = 90`, `gpu_temp_c = 83`, `build_errors = true` | what steers the next line; a temperature of `0` turns that alert off |
+| `[refresh]` | off | optional self-refresh of tangent seeds |
+
 Environment: `IMP_MODEL` (model if `config.toml` doesn't set one), `IMP_OLLAMA` (default
-`http://127.0.0.1:11434`), `IMP_CONFIG_DIR`, `IMP_CACHE_DIR` (also respected by the widget).
+`http://127.0.0.1:11434`), `IMP_CONFIG_DIR`, `IMP_CACHE_DIR` (also respected by the widget),
+`IMP_DEBUG=1` (debug logging).
 
 Widget settings (in the bar's widget settings / `shell.json`): `maxWidth` (640), `screen`
 ("" = all screens, otherwise a substring of the monitor name, model or manufacturer), `pillOpacity`
@@ -143,19 +168,43 @@ If several apply, the first in this order wins: error, muted/quiet, thinking, aw
   unloaded once (`keep_alive 0`) to free the VRAM. A new line or "tell me more" from the menu
   still makes one call; the model is unloaded again right after.
 - **Cadence.** One attempt every `gap_seconds` (60) while present. Coming back from a break of 10+
-  minutes gets a welcome-back line sooner.
+  minutes gets a welcome-back line sooner. Nothing else adds attempts.
+- **Context.** The prompt describes the focused window (app class and title, from
+  `hyprctl activewindow -j`), and for a terminal inside a git checkout the project and branch
+  ("on branch X"). The branch is read straight from `.git/HEAD` (worktrees and `gitdir:` files
+  included, detached HEADs shown as "detached at abc1234"), without running git.
+- **Triggers.** Changes are queued as reasons for the next scheduled attempt:
+  - switching to another app or project (once it has stayed focused for two ticks, so alt-tab
+    doesn't count) is mentioned so the line can connect to it;
+  - the CPU temperature (`/sys/class/hwmon`: k10temp Tctl/Tdie, coretemp Package, or the hottest
+    CPU sensor) reaching `cpu_temp_c`, or the GPU (nvidia-smi, else amdgpu's edge sensor)
+    reaching `gpu_temp_c`, makes the next line a calm status note about it. Each alert re-arms
+    only after cooling 5 C below the mark and fires at most once per 15 minutes;
+  - a focused terminal whose title says "error" or "failed" makes the next line a short,
+    encouraging nudge (cheap and approximate: it only sees what the shell puts in the title).
 - **Line modes.** Each attempt picks a kind by weight: tangent 35, lore 20, nudge 20, status 15,
-  callback 10. (Old configs that still list `roast` are fine: unknown kinds are ignored.)
-- **Candidates, filter, pick.** The model writes `candidates` lines; too long, questions, stat
-  recitals and anything similar to recent or disliked lines are dropped; with 2+ survivors the
-  model picks the best or answers 0 for silence.
+  callback 10, unless a trigger steers it. (Old configs that still list `roast` are fine: unknown
+  kinds are ignored.)
+- **Candidates, filter, score.** The model writes `candidates` (4) lines; too long, questions,
+  stat recitals, anything similar to recent or disliked lines, and anything on a recently
+  covered topic are dropped. A second short call scores each survivor 1-10 (`1:7 2:4 ...`,
+  parsed leniently). If the best is below `min_score` (6) the imp stays silent this turn and logs
+  `skipped: weak candidates (best N)`. A click on "New line" shows the best candidate anyway.
+- **Topic memory.** For each shown line a few content keywords (lowercase, no stopwords) go to
+  `~/.cache/omarchy-imp/topics.json`, at most `topic_memory` (15) entries, each kept 6 hours. The
+  prompt asks the model to avoid them, and candidates that overlap strongly are dropped. Status
+  lines aren't remembered as topics.
 - **Rating loop.** Liked lines become examples, disliked lines become filters.
 - **Rotating context.** One or two context files go into each prompt (lore for lore lines, callbacks
   for callbacks, fresh/self-fresh for tangents), so prompts stay short and lines vary.
-- A day log (`day-*.json`: apps, projects, songs, breaks) gives it callbacks across the day.
+- A day log (`day-*.json`: app classes, projects, songs, breaks) gives it callbacks across the day.
+- **Logs.** Plain stdout, captured by journald, with a priority on every line (`<6>` info,
+  `<4>` warning, `<3>` error, `<7>` debug), so `imp logs -p warning` shows only problems.
+  `state.json` is rewritten at least once a minute as a heartbeat that `imp doctor` checks.
 
-`python3 ~/.config/omarchy/plugins/imp/imp.py --dry-run` prints what the imp sees and the exact
-prompts it would send, without calling Ollama. `--once` generates a single line and exits.
+`python3 ~/.config/omarchy/plugins/imp/imp.py --dry-run` prints what the imp sees (temperatures,
+triggers, remembered topics) and the exact prompts it would send, without calling Ollama or
+writing anything. `--once` generates a single line and exits.
 
 ## Models
 
@@ -189,42 +238,92 @@ different files, so you can use both.
 
 ## Privacy
 
-- Everything runs locally. The only network calls go to your local Ollama (`IMP_OLLAMA`).
-- What it reads: the focused window's title, browser tab titles, today's git commit messages in
-  repos it sees (opened in a terminal or listed in `extra_repos`), Obsidian note titles edited
-  today (if enabled), and CPU/RAM/GPU usage. Each can be turned off in `[signals]`.
-- State and day logs live in `~/.cache/omarchy-imp/`; day logs are kept for 7 days.
-- Don't commit your personal files (`about.md`, `context/*.md`, `liked.md`, `disliked.md`,
-  `config.toml`) if you fork this repo; `.gitignore` covers them.
+**Everything stays on your machine.** The imp has no telemetry, no accounts and no cloud calls.
+Its only network traffic is HTTP to your local Ollama (`IMP_OLLAMA`, default
+`http://127.0.0.1:11434`). If you point that at another machine, prompts go there instead.
+
+**What it reads**, each time it looks (every 10 seconds):
+
+| Signal | Source | Turn it off |
+|---|---|---|
+| Focused app class and window title, open window count | `hyprctl` | no setting; titles only ever go into the local prompt |
+| Browser tab titles | `hyprctl clients` | `[signals] browser_titles = false` |
+| Song and artist ("Song • Artist" titles) | `hyprctl clients` | `[signals] music = false` |
+| Git project and branch of a focused terminal | `.git/HEAD` | not separately; it follows the focused window |
+| Today's commit messages | `git log` in repos you opened (and `extra_repos`) | `[signals] git_commits = false` |
+| Titles of Obsidian notes edited today | your vault | off by default (`obsidian_notes`) |
+| CPU, RAM, GPU usage and temperatures | `/proc`, `/sys/class/hwmon`, `nvidia-smi` | `[signals] system_stats = false`; temperature alerts: `[triggers] cpu_temp_c = 0`, `gpu_temp_c = 0` |
+| Whether audio/video is playing | `pactl`, MPRIS via `busctl` | not separately (it only decides presence) |
+| Coding-agent usage, theme name, pending updates | Omarchy's state files, `checkupdates` | not separately |
+
+Focus-change and build-error hints can be turned off with `[triggers] focus_change = false` and
+`build_errors = false`.
+
+**What it stores**, all in `~/.cache/omarchy-imp/`:
+
+- `state.json`: the current line, the last 12 lines, the last "tell me more" answer and status flags.
+- `day-YYYY-MM-DD.json`: time per app class, time per project name and the project's path (to
+  read today's commits), song names (only with the music signal on), theme changes and break
+  lengths. **No window, tab or terminal titles.** Kept for 7 days, then deleted. (0.1.0 also
+  stored browser tab titles here; 0.2.0 removes them from existing logs on start.)
+- `topics.json`: a few keywords of each recently shown line, kept for 6 hours.
+- Your ratings go to `liked.md` / `disliked.md` in the config dir.
+
+**What it logs** (journald, `imp logs`): app classes, project names, line modes, reason kinds
+(e.g. `focus, cpu_temp`), every Ollama call, the generated lines and errors. **Window, tab and
+terminal titles, prompts and raw model replies are never logged**, except with `debug = true` in
+`config.toml`, `IMP_DEBUG=1`, or when you run `imp.py --dry-run` yourself (which prints to your
+terminal and writes nothing).
+
+Don't commit your personal files (`about.md`, `context/*.md`, `liked.md`, `disliked.md`,
+`config.toml`) if you fork this repo; `.gitignore` covers them.
 
 ## Troubleshooting
 
-- **Start with `imp doctor`**: it checks Ollama, the model, optional tools, the widget and the service.
-- **Logs**: `imp logs` (`journalctl --user -u imp -f`). Every Ollama call and every line is logged.
+- **Start with `imp doctor`**: `ok` / `warn` / `FAIL` lines for Python, the config (parse errors
+  with the offending line, unknown keys), Ollama and its version, the model, optional tools,
+  temperature sensors, the plugin version, the widget, the systemd unit, `state.json` freshness,
+  the cache dir and the current presence state. It exits non-zero if anything fails.
+- **Logs**: `imp logs` (`journalctl --user -u imp -f -o cat`); extra arguments go to journalctl,
+  e.g. `imp logs -p warning` for problems only. Every Ollama call and every line is logged; set
+  `debug = true` to also see prompts and titles.
+- **Version**: `imp version` (also `imp --version`); see [CHANGELOG.md](CHANGELOG.md).
 - **Widget not showing**: check it's in the bar layout (`imp doctor`), the `screen` widget setting
   is empty or matches your monitor, then `omarchy restart shell`.
 - **The imp turns the urgent color / "error: ollama unreachable"**: Ollama isn't running (`systemctl enable --now ollama`).
   The imp retries with backoff and recovers by itself.
 - **Empty or no lines with a thinking model**: make sure your Ollama is recent enough to honour
   `think: false`, or use a non-reasoning model.
-- **It's quiet**: it stays silent when no candidate is good enough, when you're away, muted, or in
-  quiet hours. Click it and choose "New line" to force one.
+- **It's quiet**: it stays silent when no candidate is good enough (`skipped: weak candidates` in
+  the log; lower `min_score` if it happens a lot), when you're away, muted, or in quiet hours.
+  Click it and choose "New line" to force one.
 
 ## Roadmap
 
-- **Smarter lines.** Context-aware triggers (active window title, git branch,
-  failed builds, high temperatures). Write more candidates and let a judge keep
-  only the strong ones, skip a turn rather than show a weak line, and keep a
-  short memory of recent topics so it doesn't repeat itself.
-- **Polish and trust.** Documented config defaults, stronger `imp doctor` health
-  checks, clearer logs, versioned releases, an AUR package, and an explicit
-  privacy note that everything stays local.
-- **Presentation.** A screenshot and a demo GIF, a logo, a changelog, and CI
-  that runs the tests and `tests/smoke.sh`.
+Done in 0.2.0 (see [CHANGELOG.md](CHANGELOG.md)):
+
+- [x] Pixel imp icon that follows the theme, icon states, click menu, "tell me more"
+- [x] Context-aware triggers: active window, git branch, high temperatures, failing terminal commands
+- [x] More candidates scored by a judge, silence instead of weak lines, topic memory
+- [x] Privacy-aware logging and an explicit privacy note
+- [x] Documented config defaults, `imp doctor` health checks, journald priorities
+- [x] Version in one place, a changelog, a logo, CI running `tests/smoke.sh`
+
+Still to do:
+
+- [ ] AUR package
+- [ ] Tagged release on GitHub
+- [ ] Screenshot and demo GIF
+- [ ] Persona packs (alternative personas to choose from)
+- [ ] Support for other bars and compositors (e.g. Waybar, other Wayland compositors)
 
 ## Contributing / License
 
 Issues and pull requests are welcome; keep it stdlib-only and small.
-`python3 plugin/imp.py --dry-run` and `tests/smoke.sh` are the quickest checks.
+`python3 plugin/imp.py --dry-run` and `tests/smoke.sh` are the quickest checks; CI runs the smoke
+test on Python 3.11 and 3.13. When you add a config key, add it to `DEFAULTS` in `plugin/imp.py`
+and document it in `config/config.example.toml` (the smoke test compares the two). Bump the
+version in `plugin/imp.py`, `bin/imp` and `plugin/manifest.json` together and add a
+`CHANGELOG.md` entry.
 
 MIT, see [LICENSE](LICENSE). © 2026 Sergey Sarayev (author).

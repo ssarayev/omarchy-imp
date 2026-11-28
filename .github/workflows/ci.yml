@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compile Python
+        run: |
+          python -m py_compile plugin/imp.py
+          # bin/imp has no .py suffix; compile it to a throwaway file
+          python -c 'import py_compile, sys; py_compile.compile("bin/imp", cfile="/tmp/imp-cli.pyc", doraise=True)'
+      - name: Check shell scripts
+        run: |
+          for f in install.sh uninstall.sh tests/*.sh; do bash -n "$f"; done
+      - name: Smoke test (offline; no Ollama, Hyprland, GPU or display needed)
+        run: bash tests/smoke.sh
