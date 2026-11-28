@@ -1,14 +1,15 @@
 # omarchy-imp
 
-**A sarcastic local-LLM familiar for your Omarchy / Hyprland bar.**
+**A kind, useful local-LLM familiar for your Omarchy / Hyprland bar.**
 
 <!-- TODO: screenshot -->
-*Screenshot coming soon: a small pill in the bar reading "Third theme change today. The wallpaper has started to unionize."*
+*Screenshot coming soon: a small pill in the bar reading "GPU at 85%, 72C. Plenty of headroom left."*
 
-The imp lives in your top bar and, about once a minute while you're at the computer, says one dry
-line about what you're doing: the commit you just made, the song on repeat, the 40 tabs, the hour.
-It runs entirely on a local [Ollama](https://ollama.com) model. The default persona is Imp, a
-demoted messenger of the gods who now rents a narrow apartment between the clock and the tray.
+The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
+helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
+interesting fact tied to your interests, a quote, or some encouragement. It is at your service and
+never jokes about you, your projects or what you do. It runs entirely on a local [Ollama](https://ollama.com) model. The default persona is Imp, a
+messenger of the gods who now lives in a narrow apartment between the clock and the tray, glad to help.
 
 ## Features
 
@@ -16,7 +17,7 @@ demoted messenger of the gods who now rents a narrow apartment between the clock
 - **Knows what's going on**: focused app and git project, browser tab titles, music, today's
   commits, Obsidian notes edited today (optional), system load, theme changes, coding-agent usage
   limits, time away. Each signal can be turned off.
-- **Five kinds of line** with weights you set: roast, tangent (true facts), lore, callback, nudge.
+- **Five kinds of line** with weights you set: tangent (true facts), lore, nudge, status (system numbers), callback. No jokes or teasing about you, by design.
 - **Picky**: writes several candidates, filters out dull or repetitive ones, lets the model pick
   the best, or stays silent if nothing is worth saying.
 - **Learns your taste**: middle-click to like (becomes an example), shift-click for "never again".
@@ -64,8 +65,8 @@ Lines starting with `#` are ignored; files named `*.example.md` are templates an
 |---|---|
 | `config.toml` | model, cadence (`gap_seconds`), quiet hours, candidates, line weights, signals, refresh |
 | `persona.md` | who the imp is and how it talks (default: Imp) |
-| `about.md` | who you are, so the jokes land (first ~15 lines used) |
-| `context/*.md` | short notes: `projects`, `interests`, `jokes`, `lore`, ... one or two per line (first ~12 lines each) |
+| `about.md` | who you are, so the imp can be useful (first ~15 lines used) |
+| `context/*.md` | short notes: `projects`, `interests`, `callbacks`, `lore`, ... one or two per line (first ~12 lines each) |
 | `context/fresh.md` | true tangent seeds, meant to be replaced regularly by your coding agent |
 | `liked.md` | lines you liked; used as examples of your taste |
 | `disliked.md` | lines you hated; similar lines are filtered out |
@@ -101,13 +102,13 @@ plus `imp status`, `imp logs`, `imp restart`, `imp doctor`, `imp help`.
   (`keep_alive 0`) to free the VRAM. A click still forces one line.
 - **Cadence.** One attempt every `gap_seconds` (60) while present. Coming back from a break of 10+
   minutes gets a welcome-back line sooner.
-- **Line modes.** Each attempt picks a kind by weight: roast 35, tangent 25, lore 20, callback 10,
-  nudge 10.
+- **Line modes.** Each attempt picks a kind by weight: tangent 35, lore 20, nudge 20, status 15,
+  callback 10. (Old configs that still list `roast` are fine: unknown kinds are ignored.)
 - **Candidates, filter, pick.** The model writes `candidates` lines; too long, questions, stat
   recitals and anything similar to recent or disliked lines are dropped; with 2+ survivors the
   model picks the best or answers 0 for silence.
 - **Rating loop.** Liked lines become examples, disliked lines become filters.
-- **Rotating context.** One or two context files go into each prompt (lore for lore lines, jokes
+- **Rotating context.** One or two context files go into each prompt (lore for lore lines, callbacks
   for callbacks, fresh/self-fresh for tangents), so prompts stay short and lines vary.
 - A day log (`day-*.json`: apps, projects, songs, breaks) gives it callbacks across the day.
 

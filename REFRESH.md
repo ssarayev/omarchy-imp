@@ -2,13 +2,13 @@
 
 The imp runs on a small local model. It's quick and private, but it only knows what you tell it:
 `persona.md`, `about.md`, the short files in `context/`, the lines you liked and disliked, and
-what's on screen. After a few weeks the same context gives the same jokes. **The imp is only as
+what's on screen. After a few weeks the same context gives the same lines. **The imp is only as
 good as its context.**
 
 The fix is to let something smarter keep that context current. Your frontier model or coding agent
 (Claude Code, Codex, OpenCode, ...) already knows what you're working on. Every so often, have it:
 
-- update `about.md` and `context/*.md` (projects, interests, running jokes),
+- update `about.md` and `context/*.md` (projects, interests, callbacks, lore),
 - **replace `context/fresh.md`** with 4-8 true, surprising facts tied to your interests. These are
   tangent seeds: the local model is bad at recalling facts on its own, but good at riffing on the
   ones it's given,
@@ -33,7 +33,7 @@ Print it any time with `imp refresh-prompt`. `install.sh` also copies it to
 `~/.config/omarchy-imp`, or run it headless (below).
 
 ```text
-You are refreshing the context files of omarchy-imp, a small sarcastic familiar that lives in my
+You are refreshing the context files of omarchy-imp, a small, kind familiar that lives in my
 desktop bar and writes one short line about a minute using a small local LLM. The imp is only as
 good as its context, and you know far more than it does. The current directory is its config
 directory (usually ~/.config/omarchy-imp).
@@ -42,8 +42,8 @@ Read first: about.md, every context/*.md, config.toml, and (read-only) liked.md 
 which show my taste in lines. Use what you already know about me and my current work, if anything.
 
 You MAY edit only:
-- about.md: who I am, what I'm doing these days, what's worth teasing. At most 15 lines.
-- context/*.md (not *.example.md): projects.md, interests.md, jokes.md, lore.md, and others if useful.
+- about.md: who I am, what I'm doing these days, what interests me and what would help me. At most 15 lines.
+- context/*.md (not *.example.md): projects.md, interests.md, callbacks.md, lore.md, and others if useful.
   Keep at most about 6 context files.
 - context/fresh.md: REPLACE it completely every time with 4-8 tangent seeds: surprising, TRUE facts
   tied to my current interests and projects, one per line.
@@ -62,7 +62,9 @@ Rules for everything you write:
   or anything confidential from an employer.
 - Keep files small: the imp reads only the first ~12 lines / 1500 characters of each context file
   and ~15 lines of about.md. Lines starting with # are ignored by the imp.
-- Prefer specific, current, teasable details over generic ones. Drop stale items.
+- Prefer specific, current, useful or interesting details over generic ones. Drop stale items.
+- The imp serves me: never write jokes, teasing or mockery about me, my projects or my habits,
+  and nothing a line could use to poke fun at me. Callbacks are warm, never mocking.
 
 When done, reply with a brief summary of what changed per file (a few lines, no full contents).
 ```
@@ -144,11 +146,11 @@ quiet_end = 8         # ...until 08:00
 candidates = 2        # candidates per attempt; the model picks the best or stays silent
 
 [modes]               # relative weights of the kinds of line
-roast = 35
-tangent = 25          # raise this if you keep liking tangents (and keep fresh.md fresh)
+tangent = 35          # raise this if you keep liking tangents (and keep fresh.md fresh)
 lore = 20
-callback = 10
-nudge = 10
+nudge = 20            # breaks, hydration, limits, welcome back
+status = 15           # factual system notes ("GPU at 85%, 72C")
+callback = 10         # a warm look back at something you liked
 ```
 
 ## Self-refresh

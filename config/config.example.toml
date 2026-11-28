@@ -28,11 +28,12 @@ candidates = 2
 
 [modes]
 # Relative weights for the kind of line. 0 disables a kind.
-roast = 35      # about what you're doing right now / today
-tangent = 25    # a true, surprising fact connected to something on screen or in context/fresh.md
-lore = 20       # the imp's own life in the bar (uses context/lore.md)
-callback = 10   # running jokes and earlier events (uses context/jokes.md)
-nudge = 10      # a dry but useful nudge: late night, long stretch, updates piling up
+# (An old "roast" key is ignored; the imp no longer teases anyone.)
+tangent = 35    # a true, interesting fact tied to your interests (context/fresh.md) or what's on screen
+lore = 20       # the imp's own life in the bar, quotes (uses context/lore.md)
+nudge = 20      # helpful notes: a break, water, usage limits, updates waiting, a warm welcome back
+status = 15     # a factual system note with real numbers, e.g. "GPU at 85%, 72C"
+callback = 10   # a warm look back at something you liked or earlier today (context/callbacks.md)
 
 [signals]
 # What the imp may look at. Everything stays on this machine.
@@ -42,7 +43,7 @@ browser_titles = true   # titles of open browser tabs/windows
 obsidian_notes = false  # titles of notes edited today (needs obsidian_vault)
 obsidian_vault = ""     # e.g. "~/Documents/Notes"
 extra_repos = []        # repos to always check for today's commits, e.g. ["~/dotfiles"]
-system_stats = true     # CPU/RAM/GPU usage, described in words (GPU needs nvidia-smi)
+system_stats = true     # CPU/RAM/GPU usage for status lines (GPU needs nvidia-smi)
 
 [refresh]
 # Self-refresh: once every self_refresh_hours (while present, not muted, outside

@@ -1,7 +1,7 @@
 # omarchy-imp service. Template: install.sh replaces @PLUGIN_DIR@ with the
 # real plugin path and installs it to ~/.config/systemd/user/imp.service.
 [Unit]
-Description=omarchy-imp: a sarcastic local-LLM familiar for the bar
+Description=omarchy-imp: a kind local-LLM familiar for the bar
 After=graphical-session.target ollama.service
 PartOf=graphical-session.target
 

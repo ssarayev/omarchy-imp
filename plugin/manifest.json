@@ -5,14 +5,14 @@
   "version": "0.1.0",
   "author": "ssarayev",
   "license": "MIT",
-  "description": "A small sarcastic familiar that lives in the bar and passively comments on what's going on, using a local Ollama model.",
+  "description": "A small, kind familiar that lives in the bar and offers helpful notes, system status and interesting facts, using a local Ollama model.",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
     "displayName": "Imp",
-    "description": "One dry line about your desktop, from a local model. Click for a new line, middle-click to like, shift-click to never see it again, right-click to mute.",
+    "description": "One helpful line from a local model. Click for a new line, middle-click to like, shift-click to never see it again, right-click to mute.",
     "category": "AI",
     "allowMultiple": false,
     "defaultSection": "right",

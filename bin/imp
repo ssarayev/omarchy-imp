@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""imp: control omarchy-imp, the sarcastic familiar in your bar. Stdlib only."""
+"""imp: control omarchy-imp, the helpful familiar in your bar. Stdlib only."""
 
 import json
 import os

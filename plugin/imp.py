@@ -4,7 +4,7 @@
 It watches the desktop (focused app and project, music, what you're reading,
 today's commits and notes, agent limits, system usage, time away) and keeps a
 log of the day. Every gap_seconds (about a minute) while you're present it
-picks a kind of line (roast, tangent, lore, callback, nudge), asks a local
+picks a kind of line (tangent, lore, nudge, status, callback), asks a local
 Ollama model for a few candidates, throws out the dull ones, lets the model
 pick the best (or stay silent), and writes it for the bar widget. Coming back
 after a notable absence gets a welcome-back line without waiting for the gap.
@@ -92,36 +92,41 @@ DEFAULTS = {
     "model": os.environ.get("IMP_MODEL") or "gemma3:12b",
     "gap_seconds": 60,
     "quiet_start": 2, "quiet_end": 8, "candidates": 2,
-    "modes": {"roast": 35, "tangent": 25, "lore": 20, "callback": 10, "nudge": 10},
+    "modes": {"tangent": 35, "lore": 20, "nudge": 20, "status": 15, "callback": 10},
     "signals": {"music": True, "git_commits": True, "browser_titles": True,
                 "obsidian_notes": False, "obsidian_vault": "",
                 "extra_repos": [], "system_stats": True},
     "refresh": {"self_refresh": False, "self_refresh_hours": 24},
 }
 
-FALLBACK_PERSONA = """You are a small dry familiar living in the user's desktop top bar.
-Deadpan, quietly fond of the user, mildly unimpressed. No emojis, no exclamation marks, no questions."""
+FALLBACK_PERSONA = """You are a small, warm familiar living in the user's desktop top bar, at the user's service.
+Friendly, calm, quietly useful. Never jokes or teasing about the user or what they do.
+No emojis, no exclamation marks, no questions."""
 
 MODES = {
-    "roast": "Roast what the user is doing right now or has been doing today. Specific, like a friend "
-             "who's watching over their shoulder. Pick one concrete detail (a commit message, a page "
-             "title, an app, a song, a project) and make it funny.",
-    "tangent": "Go on a tiny tangent: a real, surprising fact or association connected to something "
-               "on screen (the artist playing, a word in a page title, the project, the time, the day) "
-               "or to one of the background notes. The fact must be true. Make the connection to the user wry.",
-    "lore": "Say something about yourself: your life in the status bar as your persona describes it, "
-            "your neighbours (the clock, the tray, the other widgets), your opinions. It may relate to "
-            "what the user is doing, but you're the subject.",
-    "callback": "Call back to one of the running jokes, or to something that happened earlier today. "
-                "Make it feel like an in-joke between you two.",
-    "nudge": "Give one short, genuinely useful nudge if something warrants it (very late, long stretch "
-             "without a break, a usage limit nearly hit, updates piling up, a long-running unfinished "
-             "thing). Still in your voice: dry, not preachy. If nothing warrants it, roast instead.",
+    "tangent": "Go on a tiny tangent: a real, surprising fact or association connected to the user's "
+               "interests, the music playing, the topic on screen, the time of day, or one of the "
+               "background notes. The fact must be true. Share it with warmth and curiosity; the "
+               "fact is the point, never the user's habits.",
+    "lore": "Say something kind or curious about yourself and your life in the status bar as your persona "
+            "describes it, or share a short quote or saying worth keeping. You are the subject, "
+            "never the user's activity.",
+    "nudge": "Give one short, genuinely useful or encouraging note: a break, water, stretching, a posture "
+             "check, a usage limit getting close, updates waiting, or a gentle reminder. If the user just "
+             "came back, a brief warm welcome back. Kind and plain, never preachy, never a joke "
+             "at the user's expense.",
+    "status": "State one useful fact about the system from the exact numbers given, e.g. "
+              "'GPU at 85%, 72C' or 'RAM at 21 of 30 GB'. Plain and factual, a short note, "
+              "not a joke and not a judgement. Numbers are welcome in this kind of line.",
+    "callback": "Gently refer back to something the user liked, or something nice that happened earlier "
+                "today (a good stretch of work, a song they replayed). Warm and appreciative, "
+                "never mocking.",
 }
 
 FORMAT_RULES = """Rules for every line: one line, at most 70 characters (hard limit, shorter is better), plain modern wording,
 no emojis, no exclamation marks, no hashtags, no questions, no quotes around the line.
-Don't recite numbers or durations unless the number itself is the joke."""
+No jokes, teasing, sarcasm or mockery about the user, their projects, files, habits, music, mistakes or how they use the computer. Be warm, respectful and useful: you are at the user's service.
+Only STATUS lines should quote numbers; elsewhere avoid reciting numbers or durations."""
 
 
 # ------------------------------------------------------------------ helpers
@@ -738,13 +743,37 @@ def describe_system(st):
         gtext = "the GPU is " + ", ".join(gbits) if gbits else "the GPU"
         gtext += "; VRAM is " + pick_word(vram, ((40, "mostly free"), (75, "half full"), (90, "filling up"), (101, "nearly full")))
         if mine and used - mine < max(1500, 0.25 * used):
-            gtext += "; the GPU load and VRAM are mostly " + mine_txt   # nothing to roast the user for
+            gtext += "; the GPU load and VRAM are mostly " + mine_txt   # mostly the imp's own load
         else:
             if mine:
                 gtext += f"; part of the VRAM is {mine_txt}"
             notable = notable or (g.get("util") or 0) >= 50 or (g.get("temp") or 0) >= 70 or vram >= 75
         bits.append(gtext)
     return ("System: " + "; ".join(bits)) if bits else "", notable
+
+
+def status_facts(st):
+    """Exact system numbers for STATUS lines, e.g. 'CPU 23%; RAM 12.1 of 30.4 GB; GPU 85%, 72C'."""
+    if not st:
+        return ""
+    bits = []
+    if st.get("cpu") is not None:
+        bits.append(f"CPU {round(st['cpu'])}%")
+    if st.get("ram_used") is not None and st.get("ram_total"):
+        bits.append(f"RAM {st['ram_used']:.1f} of {st['ram_total']:.1f} GB")
+    g = st.get("gpu") or {}
+    gb = []
+    if g.get("util") is not None:
+        gb.append(f"{round(g['util'])}%")
+    if g.get("temp") is not None:
+        gb.append(f"{round(g['temp'])}C")
+    if g.get("power") is not None:
+        gb.append(f"{round(g['power'])} W")
+    if gb:
+        bits.append("GPU " + ", ".join(gb))
+    if g.get("vram_used") is not None and g.get("vram_total"):
+        bits.append(f"VRAM {g['vram_used'] / 1024:.1f} of {g['vram_total'] / 1024:.1f} GB")
+    return "; ".join(bits)
 
 
 def describe(s, log):
@@ -798,8 +827,11 @@ def context_files(mode):
     picked = []
     if mode == "lore" and "lore" in by_name:
         picked.append(by_name["lore"])
-    if mode == "callback" and "jokes" in by_name:
-        picked.append(by_name["jokes"])
+    if mode == "callback":
+        for name in ("callbacks", "jokes"):   # "jokes" is the old file name
+            if name in by_name:
+                picked.append(by_name[name])
+                break
     if mode == "tangent":
         seeds = [by_name[n] for n in ("fresh", "self-fresh") if n in by_name]
         if seeds:
@@ -822,6 +854,8 @@ def rated_lines(path, n):
 
 
 def choose_mode(cfg, reasons):
+    """Pick a line kind by weight. Unknown kinds in config.toml (e.g. the retired
+    "roast") are ignored."""
     weights = {}
     for k, v in (cfg.get("modes") or {}).items():
         if k in MODES:
@@ -830,9 +864,9 @@ def choose_mode(cfg, reasons):
             except (TypeError, ValueError):
                 pass
     if any("came back" in r for r in reasons):
-        weights["roast"] = weights.get("roast", 0) + 30
+        weights["nudge"] = weights.get("nudge", 0) + 30   # a warm welcome back
     if not any(weights.values()):
-        return "roast"
+        return "tangent"
     return random.choices(list(weights), weights=list(weights.values()))[0]
 
 
@@ -943,6 +977,8 @@ def acceptable(line, history, disliked):
 def line_prompt(cfg, s, log, reasons, history):
     """Everything generate() sends for the candidate call (also printed by --dry-run)."""
     mode = choose_mode(cfg, reasons)
+    if mode == "status" and not status_facts(s.get("sys")):
+        mode = "tangent"   # no system stats to report
     persona = text_file(CONF_DIR / "persona.md", 4000, 40) or FALLBACK_PERSONA
     me = text_file(CONF_DIR / "about.md", 2000, 15)
     liked = rated_lines(CONF_DIR / "liked.md", 12)
@@ -961,9 +997,11 @@ def line_prompt(cfg, s, log, reasons, history):
     if ctx:
         parts.append(f"Background notes:\n{ctx}")
     parts.append(f"What's on the desktop right now:\n{describe(s, log)}")
+    if mode == "status":
+        parts.append("Exact system numbers (use them in this line):\n" + status_facts(s.get("sys")))
     parts.append("What just happened: " + ("; ".join(reasons) if reasons else "nothing in particular"))
     if liked:
-        parts.append("Lines the user loved (match this taste, don't copy):\n" + "\n".join(f"- {l}" for l in liked))
+        parts.append("Lines the user liked (hints at what they enjoy; copy neither the lines nor any teasing tone):\n" + "\n".join(f"- {l}" for l in liked))
     if disliked:
         parts.append("Lines the user hated (avoid anything like these):\n" + "\n".join(f"- {l}" for l in disliked[-10:]))
     parts.append("Your recent lines (don't repeat or paraphrase):\n" + ("\n".join(f"- {h}" for h in hist[-6:]) or "- none"))
@@ -973,14 +1011,12 @@ def line_prompt(cfg, s, log, reasons, history):
             "liked": liked, "disliked": disliked, "hist": hist}
 
 
-JUDGE_SYSTEM = "You are a sharp comedy editor."
+JUDGE_SYSTEM = "You are a careful, kind editor."
 
 
 def judge_prompt(good, liked, forced):
-    taste = ("\nLines the user loved, for reference:\n" + "\n".join(f"- {l}" for l in liked[-6:])) if liked else ""
-    return ("You pick the best line for a sarcastic desktop familiar. Best means: actually funny, "
-            "surprising or genuinely useful, specific, and natural. Dull observations and lines "
-            "that just describe the screen lose." + taste + "\n\nCandidates:\n"
+    taste = ("\nLines the user liked, for reference (their topics and warmth, never teasing):\n" + "\n".join(f"- {l}" for l in liked[-6:])) if liked else ""
+    return ("You pick the best line for a warm, helpful desktop familiar. Best means: useful, " "interesting or encouraging, specific, and natural. Any line that jokes about, teases or " "mocks the user or what they do loses, and so do dull lines that just describe the screen." + taste + "\n\nCandidates:\n"
             + "\n".join(f"{i + 1}. {c}" for i, c in enumerate(good))
             + ("\n\nReply with only the number of the best line."
                if forced else "\n\nReply with only the number of the best line, or 0 if none is worth saying."))
