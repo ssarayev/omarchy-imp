@@ -113,21 +113,33 @@ assert m.status_facts({"cpu": 23.4, "ram_used": 12.1, "ram_total": 30.4,
 PY
 pass "self-refresh validator / clean"
 
-# The widget embeds the "large" (25x20) sprite; it must match assets/imp-sprite.json exactly.
+# The bar icon embeds the "bar" (21x17) sprite and the menu embeds the "large" (25x20) logo;
+# both must match assets/imp-sprite.json exactly, and the bar icon is never fractionally scaled.
 python3 -I - "$REPO" <<'PY'
 import json, re, sys
 repo = sys.argv[1]
-want = json.load(open(f"{repo}/assets/imp-sprite.json"))["large"]
+sprites = json.load(open(f"{repo}/assets/imp-sprite.json"))
+bar, large = sprites["bar"], sprites["large"]
 qml = open(f"{repo}/plugin/BarWidget.qml").read()
-m = re.search(r"// sprite:begin\n(.*?)// sprite:end", qml, re.S)
-assert m, "sprite:begin / sprite:end markers missing in BarWidget.qml"
-rows = re.findall(r'"([0-9]+)"', m.group(1))
-assert rows == want["rows"], "BarWidget.qml sprite rows differ from assets/imp-sprite.json"
-assert len(rows) == want["height"] and all(len(r) == want["width"] for r in rows)
-assert f"spriteWidth: {want['width']}" in qml and f"spriteHeight: {want['height']}" in qml
-assert re.search(r"readonly property real iconShrink: 0\.85\b", qml), "bar icon shrink factor is not 0.85"
+assert (bar["width"], bar["height"]) == (21, 17), "assets/imp-sprite.json bar sprite is not 21x17"
+assert (large["width"], large["height"]) == (25, 20), "assets/imp-sprite.json large (logo) sprite is not 25x20"
+for name, want in (("bar", bar), ("large", large)):
+    assert len(want["rows"]) == want["height"] and all(len(r) == want["width"] for r in want["rows"]), \
+        f"assets/imp-sprite.json {name} rows do not match its width/height"
+
+def embedded(marker):
+    m = re.search(rf"// {marker}:begin\n(.*?)// {marker}:end", qml, re.S)
+    assert m, f"{marker}:begin / {marker}:end markers missing in BarWidget.qml"
+    return re.findall(r'"([0-9]+)"', m.group(1))
+
+assert embedded("sprite") == bar["rows"], "BarWidget.qml bar sprite rows differ from assets/imp-sprite.json bar"
+assert f"spriteWidth: {bar['width']}" in qml and f"spriteHeight: {bar['height']}" in qml
+assert embedded("logo-sprite") == large["rows"], "BarWidget.qml logo rows differ from assets/imp-sprite.json large"
+assert f"logoWidth: {large['width']}" in qml and f"logoHeight: {large['height']}" in qml
+assert "iconShrink" not in qml, "BarWidget.qml still has the fractional iconShrink"
+assert not re.search(r"layer\.(enabled|smooth)", qml), "BarWidget.qml still layers the sprite"
 PY
-pass "widget sprite matches assets/imp-sprite.json; bar icon shrink is 0.85"
+pass "widget bar (21x17) and logo (25x20) sprites match assets/imp-sprite.json; no fractional shrink"
 
 # state.json flags, mute expiry, "tell me more" cleanup (all offline)
 python3 -I - "$REPO/plugin/imp.py" <<'PY'

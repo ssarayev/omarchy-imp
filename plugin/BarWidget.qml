@@ -84,24 +84,46 @@ BarWidget {
 
   // ---------------------------------------------------------------- icon
   // Widget setting "iconScale": whole pixels per sprite cell, 1 (default) or 2.
-  // Capped at the largest whole scale whose shrunk icon fits the bar with a little
-  // padding, so 2 is only used when the bar is tall enough (a 26px bar always gets 1).
+  // Capped at the largest whole scale that fits the bar with a little padding,
+  // so 2 (42x34) is only used when the bar is tall enough (a 26px bar always gets 1).
   readonly property int iconScaleRequested: Number(setting("iconScale", 1)) >= 2 ? 2 : 1
-  readonly property int iconScaleMaxFit: Math.max(1, Math.floor((root.barSize - Style.space(4)) / (spriteHeight * iconShrink)))
+  readonly property int iconScaleMaxFit: Math.max(1, Math.floor((root.barSize - Style.space(4)) / spriteHeight))
   readonly property int iconScale: Math.min(iconScaleRequested, iconScaleMaxFit)
-  // The bar icon is drawn at whole-pixel cells (iconScale), then shown at 85% with
-  // nearest-neighbour sampling, so it stays crisp: 25x20 -> about 21x17 at scale 1, 42.5x34 at 2.
-  readonly property real iconShrink: 0.85
-  readonly property int iconVisualWidth: Math.round(spriteWidth * iconScale * iconShrink)
-  readonly property int iconVisualHeight: Math.round(spriteHeight * iconScale * iconShrink)
+  readonly property int iconHeight: spriteHeight * iconScale
   // Widget setting "iconColor": "accent" (default) or "foreground" (the header text color).
   readonly property string iconColorMode: String(setting("iconColor", "accent")) === "foreground" ? "foreground" : "accent"
 
-  // The "large" (25x20) sprite from assets/imp-sprite.json, embedded so the widget has no
-  // runtime file dependency (tests/smoke.sh checks the two stay identical).
+  // Sprites from assets/imp-sprite.json, embedded so the widget has no runtime file
+  // dependency (tests/smoke.sh checks both copies stay identical to the JSON).
   // Digits: 0 transparent, 1 shade, 2 dark, 3 base, 4 light, 5 feature.
+  // The bar icon embeds the hand-drawn "bar" (21x17) sprite, drawn at whole pixels.
   // sprite:begin
   readonly property var spriteRows: [
+    "000004400000004400000",
+    "000044000000000440000",
+    "003340000000000043300",
+    "003344000333000443300",
+    "001334413444314433100",
+    "000133234444432331000",
+    "000012344444443210000",
+    "330023333444333320033",
+    "123313233343332313321",
+    "022123555343555321220",
+    "002213545333545312200",
+    "000223355333553322000",
+    "000023333333333320000",
+    "000012353333353210000",
+    "000001235555532100000",
+    "000000123333321000000",
+    "000000012222210000000"
+  ]
+  // sprite:end
+  readonly property int spriteWidth: 21
+  readonly property int spriteHeight: 17
+
+  // The 25x20 "large" sprite remains the logo; the click menu shows it at 2x.
+  // logo-sprite:begin
+  readonly property var logoRows: [
     "0000044000000000004400000",
     "0000440000000000000440000",
     "0003430000000000000343000",
@@ -123,9 +145,9 @@ BarWidget {
     "0000000012333332100000000",
     "0000000001222221000000000"
   ]
-  // sprite:end
-  readonly property int spriteWidth: 25
-  readonly property int spriteHeight: 20
+  // logo-sprite:end
+  readonly property int logoWidth: 25
+  readonly property int logoHeight: 20
 
   // Each row as horizontal runs of one tone, so the sprite is a few dozen rectangles.
   function spriteRunsFor(rows) {
@@ -142,6 +164,7 @@ BarWidget {
     return out
   }
   readonly property var spriteRuns: spriteRunsFor(spriteRows)
+  readonly property var logoRuns: spriteRunsFor(logoRows)
 
   // Theme matching: every tone comes from the same sources the header uses,
   // so a theme swap recolors the imp live.
@@ -399,9 +422,9 @@ BarWidget {
     anchors.right: parent.right
     anchors.rightMargin: Style.spacing.controlPaddingX / 2
     width: row.implicitWidth + Style.space(16)
-    // Tall enough for the (shrunk) icon plus a little padding, never taller than the bar.
+    // Tall enough for the icon plus a little padding, never taller than the bar.
     height: Math.max(0, Math.min(root.barSize,
-                                 Math.max(root.barSize - Style.space(8), root.iconVisualHeight + Style.space(4))))
+                                 Math.max(root.barSize - Style.space(8), root.iconHeight + Style.space(4))))
     radius: height / 2
     color: root.pillColor
   }
@@ -416,8 +439,8 @@ BarWidget {
 
     Item {
       id: icon
-      width: root.iconVisualWidth
-      height: root.iconVisualHeight
+      width: sprite.width
+      height: sprite.height
       y: Math.round((row.height - height) / 2)
 
       Rectangle {
@@ -438,16 +461,7 @@ BarWidget {
         runs: root.spriteRuns
         tones: root.tones
         opacity: root.visualState === "away" ? 1 : root.iconOpacity
-        // Rendered at whole-pixel cells into a layer, then shrunk with nearest-neighbour
-        // sampling (layer.smooth: false) so the pixels stay hard instead of blurring.
-        // Scaled from the top-left and centred at whole pixels; the like-glow grows it a bit.
-        scale: root.iconShrink * (1 + 0.12 * root.glow)
-        transformOrigin: Item.TopLeft
-        x: Math.round((icon.width - width * scale) / 2)
-        y: Math.round((icon.height - height * scale) / 2)
-        antialiasing: false
-        layer.enabled: true
-        layer.smooth: false
+        scale: 1 + 0.12 * root.glow
       }
     }
 
@@ -514,9 +528,9 @@ BarWidget {
         ImpSprite {
           id: cardSprite
           cell: 2
-          cols: root.spriteWidth
-          rowCount: root.spriteHeight
-          runs: root.spriteRuns
+          cols: root.logoWidth
+          rowCount: root.logoHeight
+          runs: root.logoRuns
           tones: root.tones
         }
 

@@ -6,7 +6,7 @@
 
 **A kind, useful local-LLM familiar for your Omarchy / Hyprland bar.**
 
-<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;A short stretch will help settle your focus for the next task.&quot;" width="606"></p>
+<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;The laundry might need a turn before the evening sets in.&quot;" width="606"></p>
 
 The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
 helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
@@ -99,9 +99,9 @@ Environment: `IMP_MODEL` (model if `config.toml` doesn't set one), `IMP_OLLAMA` 
 
 Widget settings (in the bar's widget settings / `shell.json`): `maxWidth` (640), `screen`
 ("" = all screens, otherwise a substring of the monitor name, model or manufacturer), `pillOpacity`
-(0.78), `idleSeconds` (300), `iconScale` (1, which is what fits a typical 26px Omarchy bar; 2
-doubles the cell size for taller bars and is capped so it never overflows the bar; the 85% bar
-size applies on top), `iconColor`
+(0.78), `idleSeconds` (300), `iconScale` (1, the 21x17 icon that fits a typical 26px Omarchy bar; 2
+doubles the cell size to 42x34 for taller bars and is capped so it never overflows the bar; the
+15% smaller size is in the sprite itself, so 2 is also 15% smaller than a 2x 25x20 would be), `iconColor`
 (`"accent"`, or `"foreground"` to draw the imp in the header's text color).
 
 ## Bar controls
@@ -149,13 +149,14 @@ If several apply, the first in this order wins: error, muted/quiet, thinking, aw
   `present`, `quiet`, `muted`, `muted_until`, `status` (`ok`, `thinking` during a model call, or
   `error: ...`), `version`, and the last `more` answer. The service rewrites it whenever one of
   these changes, not only when there's a new line.
-- **The icon.** A 25x20 pixel-art imp (the same sprite as the logo), embedded in the widget and
-  drawn at whole pixels, then shown at 85% size in the bar (about 21x17 at the default scale 1)
-  with nearest-neighbour sampling so it stays crisp. Its five
+- **The icon.** A 21x17 pixel-art imp, embedded in the widget and drawn at whole pixels (1 device
+  pixel per cell at the default scale). It is a hand-drawn smaller version of the 25x20 logo
+  sprite, not a scaled-down copy. Its five
   tones come from the same colors the header uses, so it follows theme changes live: the base is
   the theme accent; the light tone mixes in the bar text color; the dark and shade tones mix in
   the bar background; the eyes and mouth are the bar background itself. The source pixels live in
-  `assets/imp-sprite.json` (the `large` entry); `tests/smoke.sh` checks the widget's copy matches.
+  `assets/imp-sprite.json` (the `bar` entry; `large` is the 25x20 logo, also shown in the click
+  menu); `tests/smoke.sh` checks the widget's copies match.
 - **Mute.** The `muted` file being present means muted. Empty means until you unmute; a unix
   timestamp means until then, after which the service removes the file by itself.
 - **Tell me more.** The widget touches `more`; the service asks the model for a short, factual
