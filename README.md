@@ -10,8 +10,7 @@
 
 The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
 helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
-interesting fact tied to your interests, a quote, or some encouragement. It is at your service and
-never jokes about you, your projects or what you do. It runs entirely on a local [Ollama](https://ollama.com) model. The default persona is Imp, a small familiar who lives in a narrow apartment between the clock and the tray, glad to help.
+interesting fact tied to your interests, a quote, or some encouragement. It is at your service. It runs entirely on a local [Ollama](https://ollama.com) model. The default persona is Imp, a small familiar who lives in a narrow apartment between the clock and the tray, glad to help.
 
 ## Features
 
@@ -22,7 +21,7 @@ never jokes about you, your projects or what you do. It runs entirely on a local
   theme changes, coding-agent usage limits, time away. Each signal can be turned off.
 - **Context-aware**: switching to another app or project, a CPU or GPU running hot, or a failing
   command in the focused terminal steers the *next* line's topic, without adding extra lines.
-- **Five kinds of line** with weights you set: tangent (true facts), lore, nudge, status (system numbers), callback. No jokes or teasing about you, by design.
+- **Five kinds of line** with weights you set: tangent (true facts), lore, nudge, status (system numbers), callback.
 - **Picky**: writes four candidates, filters out dull or repetitive ones, has the model score each
   1-10, and stays silent rather than show a weak line.
 - **Doesn't repeat itself**: remembers the topics of recent lines for a few hours and avoids them.
