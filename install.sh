@@ -104,16 +104,6 @@ else
   warn "$OMARCHY_DIR not found; this doesn't look like Omarchy. The service will run, but the bar widget needs Omarchy's shell."
 fi
 
-# Conflicting older installs: warn, never touch.
-if command -v systemctl >/dev/null && systemctl --user is-active --quiet imp-familiar.service 2>/dev/null; then
-  warn "an older familiar service (imp-familiar.service) is running. Two instances would fight over the GPU and duplicate lines."
-  warn "Stop it yourself if this replaces it: systemctl --user disable --now imp-familiar.service"
-fi
-for old in "$(dirname "$PLUGIN_DIR")"/*imp*; do
-  [[ -d $old && $old != "$PLUGIN_DIR" ]] || continue
-  warn "An older familiar plugin exists at $old; remove it from the bar to avoid two widgets."
-done
-
 # Which model? An existing config wins, then --model, then IMP_MODEL, then the default.
 MODEL=""
 if [[ -f $CONFIG_DIR/config.toml ]]; then

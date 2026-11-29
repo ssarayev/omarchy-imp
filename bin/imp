@@ -454,9 +454,6 @@ def doc_service(d):
     rc, active = systemctl("is-active", UNIT)
     (d.ok if rc == 0 else d.fail)(f"{UNIT} active: {active or 'not running'}"
                                   + ("" if rc == 0 else " (see: imp logs)"))
-    rc2, _ = systemctl("is-active", "imp-familiar.service")
-    if rc2 == 0:
-        d.warn("an older familiar service (imp-familiar.service) is also running; two instances will duplicate lines")
     return rc == 0
 
 

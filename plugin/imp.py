@@ -1282,11 +1282,24 @@ def unload(model):
 
 # ------------------------------------------------------------------ lines
 
-def clean(text):
+def persona_name(text=None):
+    """The persona's name from its "You are Name" line, or None if it has none."""
+    if text is None:
+        text = text_file(CONF_DIR / "persona.md", 4000, 40) or FALLBACK_PERSONA
+    m = re.search(r"\bYou are ([A-Z][\w'-]*)", text)
+    return m.group(1) if m else None
+
+
+def clean(text, name=None):
+    """Tidy one model line. Strips a leading "Name:" label for the persona name
+    (None looks it up; "" means none) and the generic "familiar"/"line N" labels."""
+    if name is None:
+        name = persona_name()
+    labels = ([re.escape(name)] if name else []) + ["familiar", r"line \d+"]
     text = re.sub(r"^\s*(?:\d+[.):]|[-*•])\s*", "", text)
     text = re.sub(r"[\x00-\x1f<>]", "", text)
     text = text.strip(" \"'`*").replace("!", ".")
-    text = re.sub(r"^(imp|imp|familiar|line \d+)\s*:\s*", "", text, flags=re.I)
+    text = re.sub(r"^(?:" + "|".join(labels) + r")\s*:\s*", "", text, flags=re.I)
     text = text.strip()
     return text[:1].upper() + text[1:]
 
@@ -1517,7 +1530,8 @@ def generate(cfg, s, log, reasons, history, forced):
     raw = ollama(cfg["model"], p["system"], p["prompt"], 60 * n, 1.0, alive, f"{n} {mode} candidates")
     dbg(f"candidates:\n{raw}")
 
-    cands = [clean(l) for l in raw.splitlines()]
+    name = persona_name() or ""
+    cands = [clean(l, name) for l in raw.splitlines()]
     good = [c for c in dict.fromkeys(cands) if acceptable(c, hist, disliked)]
     if mode != "status":
         fresh = [c for c in good if not topic_clash(keywords(c), p["topics"])]

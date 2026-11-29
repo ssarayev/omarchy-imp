@@ -96,6 +96,11 @@ seeds = m.validate_seeds('1. "The Eiffel Tower grows in summer heat"\n- **Honey 
 assert seeds == ["The Eiffel Tower grows in summer heat", "Honey found in tombs was still edible"], seeds
 assert m.validate_seeds("1. only one good line here") == []
 assert m.clean("Imp: hello there!") == "Hello there."
+assert m.clean("familiar: hi there") == m.clean("line 3: hi there") == "Hi there"
+assert m.clean("Ada: hello there.", name="Ada") == "Hello there."
+assert m.clean("Ada: hello there.", name="Imp") == "Ada: hello there."
+assert m.persona_name("You are Imp, a small familiar.") == "Imp"
+assert m.persona_name("You are a small, warm familiar.") is None
 # the retired "roast" kind can never be chosen, and an old config that lists it is harmless
 assert "roast" not in m.MODES and set(m.MODES) == {"tangent", "lore", "nudge", "status", "callback"}
 old_cfg = {"modes": {"roast": 35, "tangent": 25, "lore": 20, "callback": 10, "nudge": 10}}
