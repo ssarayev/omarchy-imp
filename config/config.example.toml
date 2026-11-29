@@ -44,7 +44,6 @@ debug = false
 
 [modes]
 # Relative weights for the kind of line. 0 disables a kind.
-# (An old "roast" key is ignored.)
 tangent = 35    # a true, interesting fact tied to your interests (context/fresh.md) or what's on screen
 lore = 20       # the imp's own life in the bar, quotes (uses context/lore.md)
 nudge = 20      # helpful notes: a break, water, usage limits, updates waiting, a warm welcome back

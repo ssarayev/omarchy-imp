@@ -181,8 +181,7 @@ If several apply, the first in this order wins: error, muted/quiet, thinking, aw
   - a focused terminal whose title says "error" or "failed" makes the next line a short,
     encouraging nudge (cheap and approximate: it only sees what the shell puts in the title).
 - **Line modes.** Each attempt picks a kind by weight: tangent 35, lore 20, nudge 20, status 15,
-  callback 10, unless a trigger steers it. (Old configs that still list `roast` are fine: unknown
-  kinds are ignored.)
+  callback 10, unless a trigger steers it.
 - **Candidates, filter, score.** The model writes `candidates` (4) lines; too long, questions,
   stat recitals, anything similar to recent or disliked lines, and anything on a recently
   covered topic are dropped. A second short call scores each survivor 1-10 (`1:7 2:4 ...`,
