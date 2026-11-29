@@ -456,7 +456,7 @@ def doc_service(d):
                                   + ("" if rc == 0 else " (see: imp logs)"))
     rc2, _ = systemctl("is-active", "imp-familiar.service")
     if rc2 == 0:
-        d.warn("imp-familiar.service is also running; two instances will duplicate lines")
+        d.warn("an older familiar service (imp-familiar.service) is also running; two instances will duplicate lines")
     return rc == 0
 
 

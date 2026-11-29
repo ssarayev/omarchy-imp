@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- The default persona is Imp. Example lore and docs match.
+
 ### Fixed
 - The bar widget now polls until it can resolve its screen, so the `screen` setting works
   reliably on multi-monitor setups (Quickshell does not always notify when `QsWindow.window`

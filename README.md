@@ -11,8 +11,7 @@
 The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
 helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
 interesting fact tied to your interests, a quote, or some encouragement. It is at your service and
-never jokes about you, your projects or what you do. It runs entirely on a local [Ollama](https://ollama.com) model. The default persona is Imp, a
-messenger of the gods who now lives in a narrow apartment between the clock and the tray, glad to help.
+never jokes about you, your projects or what you do. It runs entirely on a local [Ollama](https://ollama.com) model. The default persona is Imp, a small familiar who lives in a narrow apartment between the clock and the tray, glad to help.
 
 ## Features
 
