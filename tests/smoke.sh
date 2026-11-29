@@ -125,8 +125,9 @@ rows = re.findall(r'"([0-9]+)"', m.group(1))
 assert rows == want["rows"], "BarWidget.qml sprite rows differ from assets/imp-sprite.json"
 assert len(rows) == want["height"] and all(len(r) == want["width"] for r in rows)
 assert f"spriteWidth: {want['width']}" in qml and f"spriteHeight: {want['height']}" in qml
+assert re.search(r"readonly property real iconShrink: 0\.85\b", qml), "bar icon shrink factor is not 0.85"
 PY
-pass "widget sprite matches assets/imp-sprite.json"
+pass "widget sprite matches assets/imp-sprite.json; bar icon shrink is 0.85"
 
 # state.json flags, mute expiry, "tell me more" cleanup (all offline)
 python3 -I - "$REPO/plugin/imp.py" <<'PY'

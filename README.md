@@ -6,7 +6,7 @@
 
 **A kind, useful local-LLM familiar for your Omarchy / Hyprland bar.**
 
-<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;A quiet desktop is the best scenery for a small familiar to enjoy.&quot;" width="606"></p>
+<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;A short stretch will help settle your focus for the next task.&quot;" width="606"></p>
 
 The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
 helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
@@ -100,7 +100,8 @@ Environment: `IMP_MODEL` (model if `config.toml` doesn't set one), `IMP_OLLAMA` 
 Widget settings (in the bar's widget settings / `shell.json`): `maxWidth` (640), `screen`
 ("" = all screens, otherwise a substring of the monitor name, model or manufacturer), `pillOpacity`
 (0.78), `idleSeconds` (300), `iconScale` (1, which is what fits a typical 26px Omarchy bar; 2
-doubles the icon for taller bars and is capped so it never overflows the bar), `iconColor`
+doubles the cell size for taller bars and is capped so it never overflows the bar; the 85% bar
+size applies on top), `iconColor`
 (`"accent"`, or `"foreground"` to draw the imp in the header's text color).
 
 ## Bar controls
@@ -149,7 +150,8 @@ If several apply, the first in this order wins: error, muted/quiet, thinking, aw
   `error: ...`), `version`, and the last `more` answer. The service rewrites it whenever one of
   these changes, not only when there's a new line.
 - **The icon.** A 25x20 pixel-art imp (the same sprite as the logo), embedded in the widget and
-  drawn at whole pixels. Its five
+  drawn at whole pixels, then shown at 85% size in the bar (about 21x17 at the default scale 1)
+  with nearest-neighbour sampling so it stays crisp. Its five
   tones come from the same colors the header uses, so it follows theme changes live: the base is
   the theme accent; the light tone mixes in the bar text color; the dark and shade tones mix in
   the bar background; the eyes and mouth are the bar background itself. The source pixels live in
@@ -323,4 +325,4 @@ and document it in `config/config.example.toml` (the smoke test compares the two
 version in `plugin/imp.py`, `bin/imp` and `plugin/manifest.json` together and add a
 `CHANGELOG.md` entry.
 
-MIT, see [LICENSE](LICENSE). © 2026 Sergey Sarayev (author).
+MIT, see [LICENSE](LICENSE). © 2026 ssarayev.

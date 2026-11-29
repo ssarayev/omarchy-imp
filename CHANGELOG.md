@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Speaker-label stripping uses the configured persona's name instead of a hardcoded list.
 - The bar icon now uses the 25x20 sprite (the same as the logo) instead of the downsampled
   16x14 one, and still follows the theme colors.
+- The bar icon is 15% smaller so it fits the bar more comfortably: still the 25x20 sprite in theme
+  colors, drawn at whole-pixel cells and shrunk with nearest-neighbour sampling so it stays crisp.
+  The pill is sized to the smaller icon. The click menu keeps the full 2x sprite.
+- LICENSE and the README copyright use the GitHub handle ssarayev.
 
 ### Fixed
 - The bar widget now polls until it can resolve its screen, so the `screen` setting works

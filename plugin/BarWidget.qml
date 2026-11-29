@@ -84,12 +84,16 @@ BarWidget {
 
   // ---------------------------------------------------------------- icon
   // Widget setting "iconScale": whole pixels per sprite cell, 1 (default) or 2.
-  // Capped at the largest whole scale that fits the bar with a little padding,
-  // so 2 is only used when the bar is tall enough (a 26px bar always gets 1).
+  // Capped at the largest whole scale whose shrunk icon fits the bar with a little
+  // padding, so 2 is only used when the bar is tall enough (a 26px bar always gets 1).
   readonly property int iconScaleRequested: Number(setting("iconScale", 1)) >= 2 ? 2 : 1
-  readonly property int iconScaleMaxFit: Math.max(1, Math.floor((root.barSize - Style.space(4)) / spriteHeight))
+  readonly property int iconScaleMaxFit: Math.max(1, Math.floor((root.barSize - Style.space(4)) / (spriteHeight * iconShrink)))
   readonly property int iconScale: Math.min(iconScaleRequested, iconScaleMaxFit)
-  readonly property int iconHeight: spriteHeight * iconScale
+  // The bar icon is drawn at whole-pixel cells (iconScale), then shown at 85% with
+  // nearest-neighbour sampling, so it stays crisp: 25x20 -> about 21x17 at scale 1, 42.5x34 at 2.
+  readonly property real iconShrink: 0.85
+  readonly property int iconVisualWidth: Math.round(spriteWidth * iconScale * iconShrink)
+  readonly property int iconVisualHeight: Math.round(spriteHeight * iconScale * iconShrink)
   // Widget setting "iconColor": "accent" (default) or "foreground" (the header text color).
   readonly property string iconColorMode: String(setting("iconColor", "accent")) === "foreground" ? "foreground" : "accent"
 
@@ -395,9 +399,9 @@ BarWidget {
     anchors.right: parent.right
     anchors.rightMargin: Style.spacing.controlPaddingX / 2
     width: row.implicitWidth + Style.space(16)
-    // Tall enough for the icon plus a little padding, never taller than the bar.
+    // Tall enough for the (shrunk) icon plus a little padding, never taller than the bar.
     height: Math.max(0, Math.min(root.barSize,
-                                 Math.max(root.barSize - Style.space(8), root.iconHeight + Style.space(4))))
+                                 Math.max(root.barSize - Style.space(8), root.iconVisualHeight + Style.space(4))))
     radius: height / 2
     color: root.pillColor
   }
@@ -412,8 +416,8 @@ BarWidget {
 
     Item {
       id: icon
-      width: sprite.width
-      height: sprite.height
+      width: root.iconVisualWidth
+      height: root.iconVisualHeight
       y: Math.round((row.height - height) / 2)
 
       Rectangle {
@@ -434,7 +438,16 @@ BarWidget {
         runs: root.spriteRuns
         tones: root.tones
         opacity: root.visualState === "away" ? 1 : root.iconOpacity
-        scale: 1 + 0.12 * root.glow
+        // Rendered at whole-pixel cells into a layer, then shrunk with nearest-neighbour
+        // sampling (layer.smooth: false) so the pixels stay hard instead of blurring.
+        // Scaled from the top-left and centred at whole pixels; the like-glow grows it a bit.
+        scale: root.iconShrink * (1 + 0.12 * root.glow)
+        transformOrigin: Item.TopLeft
+        x: Math.round((icon.width - width * scale) / 2)
+        y: Math.round((icon.height - height * scale) / 2)
+        antialiasing: false
+        layer.enabled: true
+        layer.smooth: false
       }
     }
 
