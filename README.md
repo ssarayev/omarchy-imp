@@ -6,7 +6,7 @@
 
 **A kind, useful local-LLM familiar for your Omarchy / Hyprland bar.**
 
-<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;Take a short stretch.&quot;" width="606"></p>
+<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;A quiet desktop is the best scenery for a small familiar to enjoy.&quot;" width="606"></p>
 
 The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
 helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
@@ -100,7 +100,8 @@ Environment: `IMP_MODEL` (model if `config.toml` doesn't set one), `IMP_OLLAMA` 
 
 Widget settings (in the bar's widget settings / `shell.json`): `maxWidth` (640), `screen`
 ("" = all screens, otherwise a substring of the monitor name, model or manufacturer), `pillOpacity`
-(0.78), `idleSeconds` (300), `iconScale` (1; 2 doubles the icon for tall bars), `iconColor`
+(0.78), `idleSeconds` (300), `iconScale` (1, which is what fits a typical 26px Omarchy bar; 2
+doubles the icon for taller bars and is capped so it never overflows the bar), `iconColor`
 (`"accent"`, or `"foreground"` to draw the imp in the header's text color).
 
 ## Bar controls
@@ -148,12 +149,12 @@ If several apply, the first in this order wins: error, muted/quiet, thinking, aw
   `present`, `quiet`, `muted`, `muted_until`, `status` (`ok`, `thinking` during a model call, or
   `error: ...`), `version`, and the last `more` answer. The service rewrites it whenever one of
   these changes, not only when there's a new line.
-- **The icon.** A 16x14 pixel-art imp, embedded in the widget and drawn at whole pixels. Its five
+- **The icon.** A 25x20 pixel-art imp (the same sprite as the logo), embedded in the widget and
+  drawn at whole pixels. Its five
   tones come from the same colors the header uses, so it follows theme changes live: the base is
   the theme accent; the light tone mixes in the bar text color; the dark and shade tones mix in
   the bar background; the eyes and mouth are the bar background itself. The source pixels live in
-  `assets/imp-sprite.json` (also a 25x20 version for logos); `tests/smoke.sh` checks the widget's
-  copy matches.
+  `assets/imp-sprite.json` (the `large` entry); `tests/smoke.sh` checks the widget's copy matches.
 - **Mute.** The `muted` file being present means muted. Empty means until you unmute; a unix
   timestamp means until then, after which the service removes the file by itself.
 - **Tell me more.** The widget touches `more`; the service asks the model for a short, factual

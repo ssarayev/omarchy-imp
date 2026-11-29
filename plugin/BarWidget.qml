@@ -84,33 +84,44 @@ BarWidget {
 
   // ---------------------------------------------------------------- icon
   // Widget setting "iconScale": whole pixels per sprite cell, 1 (default) or 2.
-  readonly property int iconScale: Number(setting("iconScale", 1)) >= 2 ? 2 : 1
+  // Capped at the largest whole scale that fits the bar with a little padding,
+  // so 2 is only used when the bar is tall enough (a 26px bar always gets 1).
+  readonly property int iconScaleRequested: Number(setting("iconScale", 1)) >= 2 ? 2 : 1
+  readonly property int iconScaleMaxFit: Math.max(1, Math.floor((root.barSize - Style.space(4)) / spriteHeight))
+  readonly property int iconScale: Math.min(iconScaleRequested, iconScaleMaxFit)
+  readonly property int iconHeight: spriteHeight * iconScale
   // Widget setting "iconColor": "accent" (default) or "foreground" (the header text color).
   readonly property string iconColorMode: String(setting("iconColor", "accent")) === "foreground" ? "foreground" : "accent"
 
-  // The "bar" sprite from assets/imp-sprite.json, embedded so the widget has no
+  // The "large" (25x20) sprite from assets/imp-sprite.json, embedded so the widget has no
   // runtime file dependency (tests/smoke.sh checks the two stay identical).
   // Digits: 0 transparent, 1 shade, 2 dark, 3 base, 4 light, 5 feature.
   // sprite:begin
   readonly property var spriteRows: [
-    "0044000000004400",
-    "0430000000000340",
-    "0130000000000310",
-    "0013403333043100",
-    "0001344444431000",
-    "3301344444431033",
-    "1332334444332331",
-    "0132355445532310",
-    "0012355335532100",
-    "0002333333332000",
-    "0001335335331000",
-    "0000233553320000",
-    "0000023333200000",
-    "0000001221000000"
+    "0000044000000000004400000",
+    "0000440000000000000440000",
+    "0003430000000000000343000",
+    "0003440000000000000443000",
+    "0003344000333330004433000",
+    "0001334413444443144331000",
+    "0000133234444444323310000",
+    "0000012344444444432100000",
+    "3300023433444443333200033",
+    "1233033334444433333303321",
+    "0213133233344433323313120",
+    "0221233555334335553321220",
+    "0022133545333335453312200",
+    "0002233355333335533222000",
+    "0000023313333333133200000",
+    "0000012335333335332100000",
+    "0000001233555553321000000",
+    "0000000123333333210000000",
+    "0000000012333332100000000",
+    "0000000001222221000000000"
   ]
   // sprite:end
-  readonly property int spriteWidth: 16
-  readonly property int spriteHeight: 14
+  readonly property int spriteWidth: 25
+  readonly property int spriteHeight: 20
 
   // Each row as horizontal runs of one tone, so the sprite is a few dozen rectangles.
   function spriteRunsFor(rows) {
@@ -171,8 +182,8 @@ BarWidget {
     property int cell: 1
     property var runs: []
     property var tones: []
-    property int cols: 16
-    property int rowCount: 14
+    property int cols: 25
+    property int rowCount: 20
     width: cols * cell
     height: rowCount * cell
 
@@ -384,7 +395,9 @@ BarWidget {
     anchors.right: parent.right
     anchors.rightMargin: Style.spacing.controlPaddingX / 2
     width: row.implicitWidth + Style.space(16)
-    height: Math.max(0, root.barSize - Style.space(8))
+    // Tall enough for the icon plus a little padding, never taller than the bar.
+    height: Math.max(0, Math.min(root.barSize,
+                                 Math.max(root.barSize - Style.space(8), root.iconHeight + Style.space(4))))
     radius: height / 2
     color: root.pillColor
   }

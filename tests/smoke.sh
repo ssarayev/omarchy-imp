@@ -113,11 +113,11 @@ assert m.status_facts({"cpu": 23.4, "ram_used": 12.1, "ram_total": 30.4,
 PY
 pass "self-refresh validator / clean"
 
-# The widget embeds the "bar" sprite; it must match assets/imp-sprite.json exactly.
+# The widget embeds the "large" (25x20) sprite; it must match assets/imp-sprite.json exactly.
 python3 -I - "$REPO" <<'PY'
 import json, re, sys
 repo = sys.argv[1]
-want = json.load(open(f"{repo}/assets/imp-sprite.json"))["bar"]
+want = json.load(open(f"{repo}/assets/imp-sprite.json"))["large"]
 qml = open(f"{repo}/plugin/BarWidget.qml").read()
 m = re.search(r"// sprite:begin\n(.*?)// sprite:end", qml, re.S)
 assert m, "sprite:begin / sprite:end markers missing in BarWidget.qml"

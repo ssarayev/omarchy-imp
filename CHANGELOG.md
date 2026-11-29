@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The default persona is Imp. Example lore and docs match.
 - The installer and `imp doctor` no longer check for a previous familiar service or plugin.
 - Speaker-label stripping uses the configured persona's name instead of a hardcoded list.
+- The bar icon now uses the 25x20 sprite (the same as the logo) instead of the downsampled
+  16x14 one, and still follows the theme colors.
 
 ### Fixed
 - The bar widget now polls until it can resolve its screen, so the `screen` setting works
