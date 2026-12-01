@@ -5,7 +5,11 @@ set -euo pipefail
 
 REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 CONFIG_DIR=${IMP_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-imp}
-PLUGIN_DIR=${IMP_PLUGIN_DIR:-$HOME/.config/omarchy/plugins/imp}
+PLUGIN_ID=io.github.ssarayev.imp
+OLD_PLUGIN_ID=imp   # plugin id used before the marketplace layout; migrated below
+PLUGINS_ROOT=$HOME/.config/omarchy/plugins
+PLUGIN_DIR=${IMP_PLUGIN_DIR:-$PLUGINS_ROOT/$PLUGIN_ID}
+OLD_PLUGIN_DIR=$PLUGINS_ROOT/$OLD_PLUGIN_ID
 UNIT_DIR=${IMP_UNIT_DIR:-$HOME/.config/systemd/user}
 BIN_DIR=${IMP_BIN_DIR:-$HOME/.local/bin}
 OMARCHY_DIR=$HOME/.config/omarchy
@@ -19,7 +23,12 @@ usage() {
   cat <<EOF
 Install omarchy-imp for the current user.
 
-  --add-widget   add {"id":"imp"} to the start of bar.layout.right in shell.json (backup first)
+  --add-widget   add {"id":"$PLUGIN_ID"} to the start of bar.layout.right in shell.json (backup first)
+
+If $PLUGIN_DIR is a git checkout of this repo (from 'omarchy plugin add'),
+it is used in place: nothing is copied over it and the service runs its plugin/imp.py.
+An older install under the plugin id "$OLD_PLUGIN_ID" is migrated: its bar entry is renamed
+(settings kept, shell.json backed up first) and its plugin dir is removed if it is clearly ours.
   --no-service   don't enable/start imp.service
   --model NAME   model for a newly created config.toml (default $DEFAULT_MODEL)
   --pull         run 'ollama pull' for a missing model without asking
@@ -74,6 +83,35 @@ copy_if_missing() {
     run install -Dm644 "$src" "$dst"
     ((DRY)) || ok "created $dst"
   fi
+}
+
+# The id in DIR/manifest.json, or "" if there is none or it doesn't parse.
+manifest_id() {
+  python3 -I -c 'import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("id", ""))
+except Exception:
+    print("")' "$1/manifest.json" 2>/dev/null || true
+}
+
+# is_our_plugin DIR ID...: DIR holds the omarchy-imp service script (copied
+# install: imp.py; git checkout: plugin/imp.py) and a manifest with one of the IDs.
+is_our_plugin() {
+  local dir=$1 f found=0 id want; shift
+  [[ -d $dir ]] || return 1
+  for f in "$dir/imp.py" "$dir/plugin/imp.py"; do
+    if [[ -f $f ]] && grep -q 'omarchy-imp' "$f" 2>/dev/null; then found=1; break; fi
+  done
+  ((found)) || return 1
+  id=$(manifest_id "$dir")
+  for want in "$@"; do [[ $id == "$want" ]] && return 0; done
+  return 1
+}
+
+# Both paths exist and resolve to the same directory.
+same_dir() {
+  [[ -d $1 && -d $2 ]] || return 1
+  [[ $(cd "$1" && pwd -P) == "$(cd "$2" && pwd -P)" ]]
 }
 
 ask() {  # ask "question" -> 0 if y
@@ -150,12 +188,46 @@ else
 fi
 
 # ------------------------------------------------------------------ plugin
+# Marketplace install: `omarchy plugin add` cloned the whole repo to PLUGIN_DIR.
+# Use that checkout in place (never copy a partial install over a git checkout).
+IN_PLACE=0
+if same_dir "$REPO_DIR" "$PLUGIN_DIR"; then
+  IN_PLACE=1
+elif [[ -e $PLUGIN_DIR/.git && -f $PLUGIN_DIR/plugin/imp.py ]] && is_our_plugin "$PLUGIN_DIR" "$PLUGIN_ID"; then
+  IN_PLACE=2   # a checkout at PLUGIN_DIR, but this installer runs from another clone
+fi
+if ((IN_PLACE)); then
+  IMP_PY=$PLUGIN_DIR/plugin/imp.py
+else
+  IMP_PY=$PLUGIN_DIR/imp.py
+fi
+
+# An older install under the old plugin id: ours (migrate and remove), the same
+# directory as this checkout or PLUGIN_DIR (keep), or someone else's (leave alone).
+OLD_STATE=none
+if [[ -e $OLD_PLUGIN_DIR || -L $OLD_PLUGIN_DIR ]]; then
+  if same_dir "$OLD_PLUGIN_DIR" "$PLUGIN_DIR" || same_dir "$OLD_PLUGIN_DIR" "$REPO_DIR"; then
+    OLD_STATE=keep
+  elif is_our_plugin "$OLD_PLUGIN_DIR" "$OLD_PLUGIN_ID" "$PLUGIN_ID"; then
+    OLD_STATE=ours
+  else
+    OLD_STATE=foreign
+  fi
+fi
+
 step "Installing the plugin to $PLUGIN_DIR"
-run mkdir -p "$PLUGIN_DIR"
-for f in manifest.json BarWidget.qml imp.py; do
-  run install -m644 "$REPO_DIR/plugin/$f" "$PLUGIN_DIR/$f"
-done
-ok "plugin files copied"
+if ((IN_PLACE == 1)); then
+  ok "running from the plugin checkout itself; manifest.json and BarWidget.qml are already in place"
+elif ((IN_PLACE == 2)); then
+  ok "$PLUGIN_DIR is a git checkout of this plugin (omarchy plugin add); using it as is"
+  warn "files from $REPO_DIR are not copied there; update the checkout with: git -C $PLUGIN_DIR pull"
+else
+  run mkdir -p "$PLUGIN_DIR"
+  run install -m644 "$REPO_DIR/manifest.json" "$PLUGIN_DIR/manifest.json"
+  run install -m644 "$REPO_DIR/BarWidget.qml" "$PLUGIN_DIR/BarWidget.qml"
+  run install -m644 "$REPO_DIR/plugin/imp.py" "$PLUGIN_DIR/imp.py"
+  ok "plugin files copied"
+fi
 
 # ------------------------------------------------------------------ config
 step "Config in $CONFIG_DIR"
@@ -193,11 +265,11 @@ esac
 
 # ------------------------------------------------------------------ service
 step "Installing imp.service to $UNIT_DIR"
-case $PLUGIN_DIR in
+case $IMP_PY in
   *[[:space:]]*) warn "plugin path contains spaces; systemd's ExecStart may need quoting" ;;
 esac
 unit=$(<"$REPO_DIR/systemd/imp.service")
-unit=${unit//@PLUGIN_DIR@/$PLUGIN_DIR}
+unit=${unit//@IMP_PY@/$IMP_PY}
 env_lines=""
 [[ -n ${IMP_CONFIG_DIR:-} ]] && env_lines+="Environment=IMP_CONFIG_DIR=$CONFIG_DIR"$'\n'
 [[ -n ${IMP_CACHE_DIR:-} ]] && env_lines+="Environment=IMP_CACHE_DIR=$IMP_CACHE_DIR"$'\n'
@@ -206,7 +278,7 @@ if [[ -n $env_lines ]]; then
   unit=${unit/\[Service\]$'\n'/[Service]$'\n'$env_lines}
 fi
 if ((DRY)); then
-  say "  [dry-run] would write $UNIT_DIR/imp.service with ExecStart=/usr/bin/python3 -I $PLUGIN_DIR/imp.py"
+  say "  [dry-run] would write $UNIT_DIR/imp.service with ExecStart=/usr/bin/python3 -I $IMP_PY"
 else
   mkdir -p "$UNIT_DIR"
   printf '%s\n' "$unit" >"$UNIT_DIR/imp.service"
@@ -214,7 +286,7 @@ else
 fi
 
 if ! command -v systemctl >/dev/null; then
-  warn "systemctl not found; start the service yourself: /usr/bin/python3 -I $PLUGIN_DIR/imp.py"
+  warn "systemctl not found; start the service yourself: /usr/bin/python3 -I $IMP_PY"
 elif ((NO_SERVICE)); then
   run systemctl --user daemon-reload || warn "daemon-reload failed"
   ok "service installed but not enabled (--no-service). Start it: systemctl --user enable --now imp.service"
@@ -232,51 +304,101 @@ fi
 # ------------------------------------------------------------------ widget
 step "Bar widget"
 widget_manual() {
-  say "  Add the widget in the bar settings, or put {\"id\": \"imp\"} into bar.layout.right in"
+  say "  Add the widget in the bar settings, or put {\"id\": \"$PLUGIN_ID\"} into bar.layout.right in"
   say "  $SHELL_JSON. If it doesn't appear, reload the shell: omarchy restart shell"
 }
-if ((ADD_WIDGET)); then
-  if [[ ! -f $SHELL_JSON ]]; then
-    warn "$SHELL_JSON not found"; widget_manual
-  else
-    rc=0
-    python3 - "$SHELL_JSON" "$DRY" <<'PY' || rc=$?
+# Rename old-id layout entries only if the old plugin dir is ours or gone; an "imp"
+# entry next to someone else's "imp" plugin belongs to that plugin.
+MIGRATE=1
+if [[ $OLD_STATE == foreign ]]; then
+  MIGRATE=0
+  warn "$OLD_PLUGIN_DIR exists but doesn't look like this plugin; left it and any \"$OLD_PLUGIN_ID\" bar entry alone"
+fi
+if [[ ! -f $SHELL_JSON ]]; then
+  if ((ADD_WIDGET)); then warn "$SHELL_JSON not found"; fi
+  widget_manual
+else
+  rc=0
+  python3 -I - "$SHELL_JSON" "$DRY" "$ADD_WIDGET" "$MIGRATE" "$PLUGIN_ID" "$OLD_PLUGIN_ID" <<'PY' || rc=$?
+# exit 0: the widget is in the layout afterwards; 4: it isn't (and wasn't asked
+# for); 3: shell.json doesn't parse or has no bar.layout.right list to add to.
 import json, os, shutil, sys, time
-path, dry = sys.argv[1], sys.argv[2] == "1"
+path, dry, add, migrate, new, old = sys.argv[1], *(a == "1" for a in sys.argv[2:5]), *sys.argv[5:7]
 try:
     data = json.load(open(path))
     layout = data["bar"]["layout"]
-    right = layout["right"]
-    assert isinstance(right, list)
+    assert isinstance(layout, dict)
 except Exception:
     sys.exit(3)
-def is_imp(e):
-    return e == "imp" or (isinstance(e, dict) and e.get("id") == "imp")
-if any(is_imp(e) for sec in layout.values() if isinstance(sec, list) for e in sec):
+def eid(e):
+    return e if isinstance(e, str) else e.get("id") if isinstance(e, dict) else None
+sections = {k: v for k, v in layout.items() if isinstance(v, list)}
+present = any(eid(e) == new for sec in sections.values() for e in sec)
+changes = []
+if migrate:
+    for k, sec in sections.items():
+        out = []
+        for e in sec:
+            if eid(e) != old:
+                out.append(e)
+            elif present:  # already have the new one: drop the duplicate (allowMultiple is false)
+                changes.append(f'removed a duplicate "{old}" entry from bar.layout.{k}')
+            else:          # rename, keeping maxWidth, screen and any other settings
+                out.append(new if isinstance(e, str) else {**e, "id": new})
+                present = True
+                changes.append(f'renamed "{old}" to "{new}" in bar.layout.{k}')
+        sec[:] = out
+bad = False
+if add and not present:
+    right = layout.get("right")
+    if isinstance(right, list):
+        right.insert(0, {"id": new})
+        present = True
+        changes.append(f'added {{"id": "{new}"}} to bar.layout.right')
+    else:
+        bad = True
+if changes:
+    if dry:
+        print(f"  [dry-run] would back up {path}, then:")
+        for c in changes:
+            print(f"  [dry-run]   {c}")
+    else:
+        backup = f"{path}.bak.{time.strftime('%Y%m%d-%H%M%S')}"
+        shutil.copy2(path, backup)
+        tmp = path + ".imp-tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+        for c in changes:
+            print(f"  ok    {c}")
+        print(f"  ok    backup: {backup}")
+elif present:
     print("  ok    widget already in the bar layout")
-    sys.exit(0)
-if dry:
-    print(f'  [dry-run] would back up {path} and add {{"id": "imp"}} to bar.layout.right')
-    sys.exit(0)
-backup = f"{path}.bak.{time.strftime('%Y%m%d-%H%M%S')}"
-shutil.copy2(path, backup)
-right.insert(0, {"id": "imp"})
-tmp = path + ".imp-tmp"
-with open(tmp, "w") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
-os.replace(tmp, path)
-print(f"  ok    added the widget to bar.layout.right (backup: {backup})")
+sys.exit(3 if bad else 0 if present else 4)
 PY
-    if ((rc != 0)); then
-      warn "shell.json doesn't have the expected bar.layout.right list; not touched"
-      widget_manual
-    fi
-  fi
-else
-  widget_manual
-  say "  (or re-run with --add-widget)"
+  case $rc in
+    0) ;;
+    4) widget_manual; say "  (or re-run with --add-widget)" ;;
+    *) warn "shell.json doesn't parse or has no bar.layout.right list; not touched"; widget_manual ;;
+  esac
 fi
+
+# ------------------------------------------------------------------ migration
+case $OLD_STATE in
+  ours)
+    step "Removing the old plugin dir $OLD_PLUGIN_DIR (plugin id \"$OLD_PLUGIN_ID\")"
+    if [[ -L $OLD_PLUGIN_DIR ]]; then
+      run rm -f "$OLD_PLUGIN_DIR"
+    else
+      run rm -rf "$OLD_PLUGIN_DIR"
+    fi
+    ((DRY)) || ok "removed $OLD_PLUGIN_DIR; the plugin now lives in $PLUGIN_DIR"
+    ;;
+  keep)
+    warn "$OLD_PLUGIN_DIR is this checkout or the install dir, so it was kept; move it to $PLUGINS_ROOT/$PLUGIN_ID to match the plugin id"
+    ;;
+esac
 
 # ------------------------------------------------------------------ done
 step "Next steps"

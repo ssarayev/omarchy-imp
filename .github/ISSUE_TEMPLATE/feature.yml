@@ -1,0 +1,26 @@
+name: Feature request
+description: An idea for the imp, the widget, the CLI or the installer
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like?
+      description: The problem it solves or what it would make nicer.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: Config keys, bar controls, CLI commands, anything concrete.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: fit
+    attributes:
+      label: Fit
+      options:
+        - label: It can stay local-only (no cloud calls, no telemetry) and stdlib-only Python.

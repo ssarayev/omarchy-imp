@@ -41,6 +41,27 @@ interesting fact tied to your interests, a quote, or some encouragement. It is a
 
 ## Install
 
+The plugin id is `io.github.ssarayev.imp`. There are two ways in; both end with `./install.sh`.
+
+### From the Omarchy plugin manager
+
+```bash
+omarchy plugin add https://github.com/ssarayev/omarchy-imp.git --enable
+cd ~/.config/omarchy/plugins/io.github.ssarayev.imp
+./install.sh                   # the service, the imp command and a starter config
+ollama pull gemma3:12b         # the installer offers this if the model is missing
+imp init                       # creates about.md + context/*.md from the examples
+imp doctor
+```
+
+`omarchy plugin add` only clones the repo and enables the bar widget; it never runs install
+scripts. On its own the widget has nothing to show: the lines come from `imp.service`, a systemd
+user service that talks to your local Ollama model. Running `./install.sh` from that clone adds
+the service, the `imp` command and the config. It uses the clone in place (nothing is copied over
+it), and the service runs the clone's `plugin/imp.py`.
+
+### From a git clone
+
 ```bash
 git clone https://github.com/ssarayev/omarchy-imp.git
 cd omarchy-imp
@@ -50,17 +71,27 @@ imp init                       # creates about.md + context/*.md from the exampl
 imp doctor
 ```
 
-`install.sh` is user-level only (no sudo) and safe to re-run for upgrades. It copies the plugin to
-`~/.config/omarchy/plugins/imp`, the `imp` command to `~/.local/bin`, a starter config to
-`~/.config/omarchy-imp` (never overwriting yours), and enables `imp.service` (systemd user unit).
-Flags: `--add-widget`, `--no-service`, `--model NAME`, `--pull`, `--yes`, `--dry-run`.
+`install.sh` is user-level only (no sudo) and safe to re-run for upgrades. It copies the plugin
+(`manifest.json`, `BarWidget.qml`, `plugin/imp.py`) to
+`~/.config/omarchy/plugins/io.github.ssarayev.imp`, the `imp` command to `~/.local/bin`, a starter
+config to `~/.config/omarchy-imp` (never overwriting yours), and enables `imp.service` (systemd
+user unit). Flags: `--add-widget`, `--no-service`, `--model NAME`, `--pull`, `--yes`, `--dry-run`.
 Paths can be overridden with `IMP_CONFIG_DIR`, `IMP_PLUGIN_DIR`, `IMP_UNIT_DIR`, `IMP_BIN_DIR`.
 
-Without `--add-widget`, add the widget in the bar settings, or put `{"id": "imp"}` into
-`bar.layout.right` in `~/.config/omarchy/shell.json`. If it doesn't appear, reload the shell
-with `omarchy restart shell`.
+Without `--add-widget`, add the widget in the bar settings, or put
+`{"id": "io.github.ssarayev.imp"}` into `bar.layout.right` in `~/.config/omarchy/shell.json`.
+If it doesn't appear, reload the shell with `omarchy restart shell`.
 
-Uninstall with `./uninstall.sh` (keeps your config and cache; `--purge-config` deletes them).
+**Upgrading from 0.2.0 or earlier**, where the plugin id was `imp`: re-run `./install.sh`. It
+moves the plugin to the new directory, renames the bar entry to the new id (keeping its
+settings; `shell.json` is backed up first) and removes the old `~/.config/omarchy/plugins/imp`
+if it is this plugin. `imp doctor` warns while anything under the old id is left.
+
+### Uninstall
+
+`./uninstall.sh` stops the service and removes it, the plugin directory (a copy or the
+`omarchy plugin add` clone), the `imp` command and the bar entry, including any leftover from the
+old `imp` id. It keeps your config and cache; `--purge-config` deletes them too.
 
 ## Configure
 
@@ -204,7 +235,8 @@ If several apply, the first in this order wins: error, muted/quiet, thinking, aw
   `<4>` warning, `<3>` error, `<7>` debug), so `imp logs -p warning` shows only problems.
   `state.json` is rewritten at least once a minute as a heartbeat that `imp doctor` checks.
 
-`python3 ~/.config/omarchy/plugins/imp/imp.py --dry-run` prints what the imp sees (temperatures,
+`python3 ~/.config/omarchy/plugins/io.github.ssarayev.imp/imp.py --dry-run` (or `.../plugin/imp.py`
+for an `omarchy plugin add` clone) prints what the imp sees (temperatures,
 triggers, remembered topics) and the exact prompts it would send, without calling Ollama or
 writing anything. `--once` generates a single line and exits.
 
@@ -313,6 +345,7 @@ Done in 0.2.0 (see [CHANGELOG.md](CHANGELOG.md)):
 
 Still to do:
 
+- [ ] Listing on plugins.omarchy.org (the repo already has the marketplace layout)
 - [ ] AUR package
 - [ ] Tagged release on GitHub
 - [ ] Demo GIF
@@ -321,11 +354,14 @@ Still to do:
 
 ## Contributing / License
 
-Issues and pull requests are welcome; keep it stdlib-only and small.
-`python3 plugin/imp.py --dry-run` and `tests/smoke.sh` are the quickest checks; CI runs the smoke
-test on Python 3.11 and 3.13. When you add a config key, add it to `DEFAULTS` in `plugin/imp.py`
-and document it in `config/config.example.toml` (the smoke test compares the two). Bump the
-version in `plugin/imp.py`, `bin/imp` and `plugin/manifest.json` together and add a
-`CHANGELOG.md` entry.
+Issues and pull requests are welcome; keep it stdlib-only and small. See
+[CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+The repo root is the Omarchy plugin (`manifest.json`, `BarWidget.qml`, `preview.png`); the
+service lives in `plugin/imp.py`. `python3 plugin/imp.py --dry-run` and `bash tests/smoke.sh` are
+the quickest checks; CI runs the smoke test on Python 3.11 and 3.13. When you add a config key,
+add it to `DEFAULTS` in `plugin/imp.py` and document it in `config/config.example.toml` (the smoke
+test compares the two).
 
 MIT, see [LICENSE](LICENSE). © 2026 ssarayev.

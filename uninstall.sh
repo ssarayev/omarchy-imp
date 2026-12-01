@@ -6,7 +6,11 @@ set -euo pipefail
 
 CONFIG_DIR=${IMP_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-imp}
 CACHE_DIR=${IMP_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-imp}
-PLUGIN_DIR=${IMP_PLUGIN_DIR:-$HOME/.config/omarchy/plugins/imp}
+PLUGIN_ID=io.github.ssarayev.imp
+OLD_PLUGIN_ID=imp   # plugin id used before the marketplace layout
+PLUGINS_ROOT=$HOME/.config/omarchy/plugins
+PLUGIN_DIR=${IMP_PLUGIN_DIR:-$PLUGINS_ROOT/$PLUGIN_ID}
+OLD_PLUGIN_DIR=$PLUGINS_ROOT/$OLD_PLUGIN_ID
 UNIT_DIR=${IMP_UNIT_DIR:-$HOME/.config/systemd/user}
 BIN_DIR=${IMP_BIN_DIR:-$HOME/.local/bin}
 SHELL_JSON=$HOME/.config/omarchy/shell.json
@@ -51,14 +55,48 @@ if [[ -f $UNIT_DIR/imp.service ]]; then
   ok "removed $UNIT_DIR/imp.service"
 fi
 
-# plugin: only if it really is ours
-if [[ -d $PLUGIN_DIR ]]; then
-  if [[ -f $PLUGIN_DIR/imp.py ]] && grep -q '"id": "imp"' "$PLUGIN_DIR/manifest.json" 2>/dev/null; then
-    run rm -rf "$PLUGIN_DIR"
-    ok "removed $PLUGIN_DIR"
+# The id in DIR/manifest.json, or "" if there is none or it doesn't parse.
+manifest_id() {
+  python3 -I -c 'import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("id", ""))
+except Exception:
+    print("")' "$1/manifest.json" 2>/dev/null || true
+}
+
+# is_our_plugin DIR ID...: DIR holds the omarchy-imp service script (copied
+# install: imp.py; git checkout: plugin/imp.py) and a manifest with one of the IDs.
+is_our_plugin() {
+  local dir=$1 f found=0 id want; shift
+  [[ -d $dir ]] || return 1
+  for f in "$dir/imp.py" "$dir/plugin/imp.py"; do
+    if [[ -f $f ]] && grep -q 'omarchy-imp' "$f" 2>/dev/null; then found=1; break; fi
+  done
+  ((found)) || return 1
+  id=$(manifest_id "$dir")
+  for want in "$@"; do [[ $id == "$want" ]] && return 0; done
+  return 1
+}
+
+# remove_plugin DIR ID...: delete DIR only if it really is ours.
+remove_plugin() {
+  local dir=$1; shift
+  [[ -e $dir || -L $dir ]] || return 0
+  if is_our_plugin "$dir" "$@"; then
+    if [[ -L $dir ]]; then run rm -f "$dir"; else run rm -rf "$dir"; fi
+    ok "removed $dir"
   else
-    warn "$PLUGIN_DIR doesn't look like the imp plugin; left alone"
+    warn "$dir doesn't look like the imp plugin; left alone"
+    return 1
   fi
+}
+
+# plugin: the current dir (a copy or an `omarchy plugin add` checkout), plus any
+# leftover install under the old plugin id, so no second widget is left behind.
+remove_plugin "$PLUGIN_DIR" "$PLUGIN_ID" "$OLD_PLUGIN_ID" || true
+OLD_OURS=1
+if [[ $OLD_PLUGIN_DIR != "$PLUGIN_DIR" ]]; then
+  remove_plugin "$OLD_PLUGIN_DIR" "$OLD_PLUGIN_ID" "$PLUGIN_ID" || OLD_OURS=0
 fi
 
 # CLI: only if it's ours
@@ -73,13 +111,15 @@ fi
 
 # widget entry in shell.json, only if present
 if [[ -f $SHELL_JSON ]]; then
-  python3 - "$SHELL_JSON" "$DRY" <<'PY' || warn "could not update $SHELL_JSON; remove the imp widget from the bar yourself"
+  # The old "imp" entry is only removed if the old plugin dir was ours or is gone.
+  python3 -I - "$SHELL_JSON" "$DRY" "$PLUGIN_ID" "$OLD_PLUGIN_ID" "$OLD_OURS" <<'PY' || warn "could not update $SHELL_JSON; remove the imp widget from the bar yourself"
 import json, os, shutil, sys, time
-path, dry = sys.argv[1], sys.argv[2] == "1"
+path, dry, new, old, old_ours = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4], sys.argv[5] == "1"
+ids = {new, old} if old_ours else {new}
 data = json.load(open(path))
 layout = (data.get("bar") or {}).get("layout") or {}
 def is_imp(e):
-    return e == "imp" or (isinstance(e, dict) and e.get("id") == "imp")
+    return (e if isinstance(e, str) else e.get("id") if isinstance(e, dict) else None) in ids
 hits = [k for k, sec in layout.items() if isinstance(sec, list) and any(is_imp(e) for e in sec)]
 if not hits:
     sys.exit(0)

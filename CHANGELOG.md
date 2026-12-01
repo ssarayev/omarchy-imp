@@ -3,11 +3,37 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in `plugin/imp.py`
-(`VERSION`); `bin/imp` and `plugin/manifest.json` must match it (`tests/smoke.sh` checks).
+(`VERSION`); `bin/imp` and the root `manifest.json` must match it (`tests/smoke.sh` checks).
 
 ## [Unreleased]
 
+### Added
+- Marketplace layout: the repo root is a valid Omarchy plugin (`manifest.json`, `BarWidget.qml`
+  and a `preview.png` of the widget), so `omarchy plugin add
+  https://github.com/ssarayev/omarchy-imp.git --enable` works. The service stays in
+  `plugin/imp.py`; run `./install.sh` from the clone for the service, CLI and config.
+- `install.sh` detects a marketplace clone at the plugin dir and uses it in place: nothing is
+  copied over the checkout and the service runs its `plugin/imp.py`.
+- Community files: CONTRIBUTING.md, SECURITY.md (private vulnerability reporting),
+  CODE_OF_CONDUCT.md (Contributor Covenant 2.1), issue and pull request templates, and
+  Dependabot updates for GitHub Actions.
+- `tests/smoke.sh` validates the root manifest and preview and runs `install.sh` /
+  `uninstall.sh` in a throwaway HOME (copy install, migration, in-place clone, foreign dir).
+
 ### Changed
+- New permanent plugin id `io.github.ssarayev.imp` (was `imp`). The default plugin dir is now
+  `~/.config/omarchy/plugins/io.github.ssarayev.imp` (still overridable with `IMP_PLUGIN_DIR`),
+  `BarWidget.qml`'s `moduleName` and `--add-widget` use the new id. Config and cache stay in
+  `~/.config/omarchy-imp` and `~/.cache/omarchy-imp`.
+- `install.sh` migrates an install under the old id: it renames `imp` bar layout entries to the
+  new id (keeping `maxWidth`, `screen` and other settings, dropping a duplicate, backing up
+  `shell.json` first) and removes `~/.config/omarchy/plugins/imp` only if it is this plugin. A
+  directory under the old id that isn't ours is left alone, along with its bar entry.
+- `uninstall.sh` removes the new plugin dir (copy or clone) and any leftover old-id dir and bar
+  entry that are ours.
+- `imp doctor` checks the new id and plugin dir (copied `imp.py` or a clone's `plugin/imp.py`),
+  and warns while an old `imp` plugin dir or bar entry remains.
+- The systemd unit template uses `@IMP_PY@` (the service script path) instead of `@PLUGIN_DIR@`.
 - The default persona is Imp. Example lore and docs match.
 - The installer and `imp doctor` no longer check for a previous familiar service or plugin.
 - Speaker-label stripping uses the configured persona's name instead of a hardcoded list.

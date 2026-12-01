@@ -11,7 +11,7 @@ import qs.Ui
 // runs in a separate systemd user service (imp.service), never inside the shell.
 BarWidget {
   id: root
-  moduleName: "imp"
+  moduleName: "io.github.ssarayev.imp"
   fixedEdge: "end"
 
   // Must match the service: IMP_CACHE_DIR, else $XDG_CACHE_HOME/omarchy-imp, else ~/.cache/omarchy-imp.

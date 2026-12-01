@@ -24,7 +24,11 @@ def _dir(env, xdg, fallback):
 
 CONF_DIR = _dir("IMP_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")
 CACHE_DIR = _dir("IMP_CACHE_DIR", "XDG_CACHE_HOME", ".cache")
-PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("IMP_PLUGIN_DIR") or HOME / ".config/omarchy/plugins/imp"))
+PLUGIN_ID = "io.github.ssarayev.imp"
+OLD_PLUGIN_ID = "imp"  # the plugin id before the marketplace layout; install.sh migrates it
+PLUGINS_ROOT = HOME / ".config/omarchy/plugins"
+PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("IMP_PLUGIN_DIR") or PLUGINS_ROOT / PLUGIN_ID))
+OLD_PLUGIN_DIR = PLUGINS_ROOT / OLD_PLUGIN_ID
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 OLLAMA = os.environ.get("IMP_OLLAMA", "http://127.0.0.1:11434").rstrip("/")
 # When run from a git checkout, the repo's config/ holds the templates too.
@@ -279,11 +283,38 @@ class Doctor:
             return None
 
 
+def plugin_scripts(d):
+    """Where the service script can live in a plugin dir: imp.py for a copied
+    install, plugin/imp.py for a git checkout from `omarchy plugin add`."""
+    return (d / "imp.py", d / "plugin" / "imp.py")
+
+
+def manifest_id(d):
+    try:
+        return json.loads((d / "manifest.json").read_text()).get("id")
+    except Exception:
+        return None
+
+
+def layout_ids():
+    """Plugin ids placed in shell.json's bar layout, or None if unreadable."""
+    try:
+        layout = json.loads(SHELL_JSON.read_text()).get("bar", {}).get("layout", {})
+    except Exception:
+        return None
+    if not isinstance(layout, dict):
+        return set()
+    return {e if isinstance(e, str) else e.get("id")
+            for sec in layout.values() if isinstance(sec, list)
+            for e in sec if isinstance(e, (str, dict))}
+
+
 def service_module():
-    """The service's imp.py (installed copy first, then this checkout), imported
-    read-only for DEFAULTS, VERSION and the sensor readers. (module, path) or (None, None)."""
+    """The service's imp.py (installed copy, then a marketplace checkout's plugin/imp.py,
+    then this checkout), imported read-only for DEFAULTS, VERSION and the sensor readers.
+    (module, path) or (None, None)."""
     import importlib.util
-    for path in (PLUGIN_DIR / "imp.py", REPO_CONFIG.parent / "plugin" / "imp.py"):
+    for path in (*plugin_scripts(PLUGIN_DIR), REPO_CONFIG.parent / "plugin" / "imp.py"):
         if not path.is_file():
             continue
         try:
@@ -407,20 +438,31 @@ def doc_sensors(d, mod):
 
 
 def doc_plugin(d, mod):
+    old_dir = OLD_PLUGIN_DIR.is_dir() and OLD_PLUGIN_DIR.resolve() != PLUGIN_DIR.resolve()
+    if old_dir and any(p.is_file() for p in plugin_scripts(OLD_PLUGIN_DIR)) \
+            and manifest_id(OLD_PLUGIN_DIR) == OLD_PLUGIN_ID:
+        d.warn(f"old plugin dir {OLD_PLUGIN_DIR} (id \"{OLD_PLUGIN_ID}\") is still there; "
+               "re-run ./install.sh to migrate it (or ./uninstall.sh)")
     manifest = PLUGIN_DIR / "manifest.json"
-    if not (manifest.is_file() and (PLUGIN_DIR / "imp.py").is_file() and (PLUGIN_DIR / "BarWidget.qml").is_file()):
+    script = next((p for p in plugin_scripts(PLUGIN_DIR) if p.is_file()), None)
+    if not (manifest.is_file() and script and (PLUGIN_DIR / "BarWidget.qml").is_file()):
         d.fail(f"plugin not installed in {PLUGIN_DIR} (run ./install.sh)")
         return
     try:
-        mver = json.loads(manifest.read_text()).get("version")
+        m = json.loads(manifest.read_text())
+        mver, mid = m.get("version"), m.get("id")
     except Exception as e:
         d.fail(f"{manifest} unreadable: {type(e).__name__}")
         return
+    if mid != PLUGIN_ID:
+        d.fail(f"{manifest} has id {mid!r}, expected {PLUGIN_ID!r}; re-run ./install.sh")
+        return
     sver = getattr(mod, "VERSION", None) if mod is not None else None
+    where = "git checkout" if script.parent != PLUGIN_DIR else "copy"
     if sver and mver != sver:
         d.fail(f"plugin manifest says {mver} but the service is {sver}; re-run ./install.sh")
     else:
-        d.ok(f"plugin {mver} installed in {PLUGIN_DIR}")
+        d.ok(f"plugin {PLUGIN_ID} {mver} installed in {PLUGIN_DIR} ({where})")
     if sver and sver != VERSION:
         d.warn(f"this imp command is {VERSION}, the installed service is {sver}; re-run ./install.sh")
 
@@ -429,16 +471,15 @@ def doc_widget(d):
     if not SHELL_JSON.is_file():
         d.warn(f"{SHELL_JSON} not found; can't check the bar layout")
         return
-    try:
-        layout = json.loads(SHELL_JSON.read_text()).get("bar", {}).get("layout", {})
-    except Exception as e:
-        d.warn(f"{SHELL_JSON} unreadable ({type(e).__name__})")
+    ids = layout_ids()
+    if ids is None:
+        d.warn(f"{SHELL_JSON} unreadable")
         return
-    placed = isinstance(layout, dict) and any(
-        (e == "imp" or (isinstance(e, dict) and e.get("id") == "imp"))
-        for sec in layout.values() if isinstance(sec, list) for e in sec)
-    if placed:
-        d.ok("widget is in the bar layout")
+    if OLD_PLUGIN_ID in ids:
+        d.warn(f"bar layout still has the old plugin id \"{OLD_PLUGIN_ID}\"; "
+               f"re-run ./install.sh to rename it to \"{PLUGIN_ID}\" (or ./uninstall.sh)")
+    if PLUGIN_ID in ids:
+        d.ok(f"widget {PLUGIN_ID} is in the bar layout")
     else:
         d.warn("widget not in the bar layout (./install.sh --add-widget, or add it in the bar settings)")
 

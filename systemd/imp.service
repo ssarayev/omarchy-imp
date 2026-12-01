@@ -1,5 +1,7 @@
-# omarchy-imp service. Template: install.sh replaces @PLUGIN_DIR@ with the
-# real plugin path and installs it to ~/.config/systemd/user/imp.service.
+# omarchy-imp service. Template: install.sh replaces @IMP_PY@ with the real path
+# of the service script (PLUGIN_DIR/imp.py for a copied install, or
+# PLUGIN_DIR/plugin/imp.py when PLUGIN_DIR is a marketplace git checkout) and
+# installs it to ~/.config/systemd/user/imp.service.
 [Unit]
 Description=omarchy-imp: a kind local-LLM familiar for the bar
 After=graphical-session.target ollama.service
@@ -8,7 +10,7 @@ PartOf=graphical-session.target
 [Service]
 Type=simple
 # -I keeps Python away from PYTHON* env vars and the user site dir; IMP_* vars still work.
-ExecStart=/usr/bin/python3 -I @PLUGIN_DIR@/imp.py
+ExecStart=/usr/bin/python3 -I @IMP_PY@
 # Logs go to the journal; each line carries a <N> priority prefix, so
 # `journalctl --user -u imp -p warning` (or `imp logs -p warning`) works.
 SyslogIdentifier=imp

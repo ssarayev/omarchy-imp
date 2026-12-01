@@ -30,11 +30,30 @@ import json, re, sys
 repo = sys.argv[1]
 grab = lambda f: re.search(r'^VERSION = "([^"]+)"', open(f"{repo}/{f}").read(), re.M).group(1)
 svc, cli = grab("plugin/imp.py"), grab("bin/imp")
-manifest = json.load(open(f"{repo}/plugin/manifest.json"))["version"]
+manifest = json.load(open(f"{repo}/manifest.json"))["version"]
 assert svc == cli == manifest, f"versions differ: imp.py {svc}, bin/imp {cli}, manifest {manifest}"
 assert f"## [{svc}]" in open(f"{repo}/CHANGELOG.md").read(), f"CHANGELOG.md has no [{svc}] section"
 PY
 pass "imp.py, bin/imp, manifest and CHANGELOG agree on the version"
+
+# Marketplace layout: a valid schemaVersion 1 manifest, the widget and a preview at the root.
+python3 -I - "$REPO" <<'PY'
+import json, os, re, sys
+repo = sys.argv[1]
+m = json.load(open(f"{repo}/manifest.json"))
+for k in ("schemaVersion", "id", "name", "version", "author", "description", "kinds", "entryPoints"):
+    assert m.get(k), f"manifest.json: missing {k}"
+assert m["schemaVersion"] == 1, "manifest.json: schemaVersion must be 1"
+assert m["id"] == "io.github.ssarayev.imp", f"manifest.json: unexpected id {m['id']!r}"
+assert m["kinds"] == ["bar-widget"] and m["entryPoints"] == {"barWidget": "BarWidget.qml"}
+assert os.path.isfile(f"{repo}/{m['entryPoints']['barWidget']}"), "entry point missing at the repo root"
+assert re.search(rf'^\s*moduleName: "{re.escape(m["id"])}"$', open(f"{repo}/BarWidget.qml").read(), re.M), \
+    "BarWidget.qml moduleName differs from the manifest id"
+assert open(f"{repo}/preview.png", "rb").read(8) == b"\x89PNG\r\n\x1a\n", "preview.png missing or not a PNG"
+assert not os.path.exists(f"{repo}/plugin/manifest.json") and not os.path.exists(f"{repo}/plugin/BarWidget.qml"), \
+    "stale plugin/manifest.json or plugin/BarWidget.qml"
+PY
+pass "marketplace layout: root manifest.json, BarWidget.qml (moduleName = id), preview.png"
 
 # config.example.toml documents exactly the defaults.
 python3 -I - "$REPO" <<'PY'
@@ -120,7 +139,7 @@ import json, re, sys
 repo = sys.argv[1]
 sprites = json.load(open(f"{repo}/assets/imp-sprite.json"))
 bar, large = sprites["bar"], sprites["large"]
-qml = open(f"{repo}/plugin/BarWidget.qml").read()
+qml = open(f"{repo}/BarWidget.qml").read()
 assert (bar["width"], bar["height"]) == (21, 17), "assets/imp-sprite.json bar sprite is not 21x17"
 assert (large["width"], large["height"]) == (25, 20), "assets/imp-sprite.json large (logo) sprite is not 25x20"
 for name, want in (("bar", bar), ("large", large)):
@@ -444,11 +463,83 @@ if grep -q Traceback "$TMP/doctor.txt"; then cat "$TMP/doctor.txt" >&2; exit 1; 
 cp "$TMP/config.bak" "$IMP_CONFIG_DIR/config.toml"
 pass "imp doctor (no crash, exit 1 on failures, TOML error line, unknown keys)"
 
+# install.sh / uninstall.sh in a throwaway HOME: copy install, migration from the old
+# plugin id "imp", the marketplace checkout used in place, a foreign "imp" dir left alone.
+# systemctl and ollama are stubbed so nothing touches the real user session.
+mkdir -p "$TMP/stub"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/stub/systemctl"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/stub/ollama"
+chmod +x "$TMP/stub/systemctl" "$TMP/stub/ollama"
+NEW_ID=io.github.ssarayev.imp
+inst() {  # inst HOME SCRIPT ARGS...: run an installer script against HOME
+  local home=$1 script=$2; shift 2
+  env -u IMP_PLUGIN_DIR HOME="$home" PATH="$TMP/stub:$PATH" IMP_CONFIG_DIR="$home/cfg" \
+    IMP_UNIT_DIR="$home/units" IMP_BIN_DIR="$home/bin" "$script" --yes "$@"
+}
+layout() {  # layout HOME FILE: write a shell.json with an old-id widget carrying settings
+  mkdir -p "$1/.config/omarchy"
+  printf '%s\n' '{"bar": {"layout": {"left": ["clock"], "right": [{"id": "imp", "maxWidth": 500, "screen": "DP-1"}, "tray", "imp"]}}}' \
+    >"$1/.config/omarchy/shell.json"
+}
+
+# 1. copy install migrating an old "imp" install
+H=$TMP/ih1 P=$TMP/ih1/.config/omarchy/plugins
+mkdir -p "$P/imp"
+cp "$REPO/plugin/imp.py" "$REPO/BarWidget.qml" "$P/imp/"
+sed "s/\"$NEW_ID\"/\"imp\"/" "$REPO/manifest.json" >"$P/imp/manifest.json"
+layout "$H"
+HOME=$H IMP_PLUGIN_DIR= python3 -I "$REPO/bin/imp" doctor >"$TMP/doctor-old.txt" 2>&1 || true
+grep -q 'old plugin dir .* is still there' "$TMP/doctor-old.txt"
+grep -q 'bar layout still has the old plugin id' "$TMP/doctor-old.txt"
+inst "$H" "$REPO/install.sh" --no-service >"$TMP/inst1.txt" 2>&1 || { cat "$TMP/inst1.txt" >&2; exit 1; }
+[[ ! -e $P/imp ]]
+for f in manifest.json BarWidget.qml imp.py; do cmp -s "$P/$NEW_ID/$f" "$REPO/$( [[ $f == imp.py ]] && echo plugin/)$f"; done
+grep -qx "ExecStart=/usr/bin/python3 -I $P/$NEW_ID/imp.py" "$H/units/imp.service"
+ls "$H/.config/omarchy/shell.json.bak."* >/dev/null
+python3 -I - "$H/.config/omarchy/shell.json" "$NEW_ID" <<'PY'
+import json, sys
+lay = json.load(open(sys.argv[1]))["bar"]["layout"]
+ids = [e if isinstance(e, str) else e["id"] for sec in lay.values() for e in sec]
+assert "imp" not in ids and ids.count(sys.argv[2]) == 1, lay
+assert lay["left"] == ["clock"] and lay["right"] == [{"id": sys.argv[2], "maxWidth": 500, "screen": "DP-1"}, "tray"], lay
+PY
+inst "$H" "$REPO/install.sh" --no-service --add-widget >/dev/null 2>&1
+[[ $(grep -o "$NEW_ID" "$H/.config/omarchy/shell.json" | wc -l) == 1 ]]
+inst "$H" "$REPO/uninstall.sh" >/dev/null 2>&1
+[[ ! -e $P/$NEW_ID && ! -e $H/units/imp.service && ! -e $H/bin/imp ]]
+if grep -q "$NEW_ID" "$H/.config/omarchy/shell.json"; then echo "uninstall left the widget in shell.json" >&2; exit 1; fi
+
+# 2. marketplace checkout (what `omarchy plugin add` clones) installed in place
+H=$TMP/ih2 P=$TMP/ih2/.config/omarchy/plugins
+mkdir -p "$P/$NEW_ID/.git" "$H/.config/omarchy"
+(cd "$REPO" && tar cf - --exclude=.git .) | tar xf - -C "$P/$NEW_ID"
+printf '%s\n' '{"bar": {"layout": {"right": ["clock"]}}}' >"$H/.config/omarchy/shell.json"
+inst "$H" "$P/$NEW_ID/install.sh" --no-service --add-widget >"$TMP/inst2.txt" 2>&1 || { cat "$TMP/inst2.txt" >&2; exit 1; }
+[[ ! -e $P/$NEW_ID/imp.py && -f $P/$NEW_ID/manifest.json && -d $P/$NEW_ID/.git ]]
+grep -qx "ExecStart=/usr/bin/python3 -I $P/$NEW_ID/plugin/imp.py" "$H/units/imp.service"
+grep -q "\"id\": \"$NEW_ID\"" "$H/.config/omarchy/shell.json"
+# ... and from a separate clone: still nothing copied over the checkout
+inst "$H" "$REPO/install.sh" --no-service >/dev/null 2>&1
+[[ ! -e $P/$NEW_ID/imp.py ]]
+grep -qx "ExecStart=/usr/bin/python3 -I $P/$NEW_ID/plugin/imp.py" "$H/units/imp.service"
+
+# 3. someone else's "imp" plugin: neither the dir nor its bar entry is touched
+H=$TMP/ih3 P=$TMP/ih3/.config/omarchy/plugins
+mkdir -p "$P/imp"
+printf '{"id": "imp"}\n' >"$P/imp/manifest.json"
+layout "$H"
+cp "$H/.config/omarchy/shell.json" "$TMP/shell3.json"
+inst "$H" "$REPO/install.sh" --no-service >/dev/null 2>&1
+inst "$H" "$REPO/uninstall.sh" >/dev/null 2>&1
+[[ -f $P/imp/manifest.json ]]
+cmp -s "$H/.config/omarchy/shell.json" "$TMP/shell3.json"
+pass "install.sh / uninstall.sh: copy install, \"imp\" migration, in-place checkout, foreign dir kept"
+
 # Optional: qmllint, if installed. Unresolved qs.* / Quickshell imports are expected
 # outside the shell, so only a crash or a syntax error fails the test.
 QMLLINT=$(command -v qmllint || command -v qmllint6 || command -v /usr/lib/qt6/bin/qmllint || true)
 if [[ -n $QMLLINT ]]; then
-  rc=0; out=$("$QMLLINT" "$REPO/plugin/BarWidget.qml" 2>&1) || rc=$?
+  rc=0; out=$("$QMLLINT" "$REPO/BarWidget.qml" 2>&1) || rc=$?
   if grep -qiE 'syntax error|expected token|unexpected token' <<<"$out" || ((rc > 1)); then
     printf '%s\n' "$out" >&2; exit 1
   fi

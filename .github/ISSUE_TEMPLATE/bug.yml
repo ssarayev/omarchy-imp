@@ -1,0 +1,59 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please don't paste personal details (names, email addresses,
+        window titles, your about.md or context files). For a security issue, use the
+        Security tab's private reporting instead of an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ./install.sh --add-widget
+        2. ...
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is it installed?
+      options:
+        - omarchy plugin add, then ./install.sh
+        - git clone, then ./install.sh
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: imp version
+      description: Output of `imp version`.
+      placeholder: omarchy-imp 0.2.0
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Omarchy version, Ollama version and model
+      placeholder: Omarchy 4.0, Ollama 0.x, gemma3:12b
+  - type: textarea
+    id: doctor
+    attributes:
+      label: imp doctor output
+      description: Output of `imp doctor`. Remove anything personal.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from `imp logs -p warning` (titles aren't logged unless debug is on).
+      render: text
