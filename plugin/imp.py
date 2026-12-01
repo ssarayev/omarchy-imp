@@ -1779,8 +1779,34 @@ def load_history():
     return [h for h in old.get("history", []) if isinstance(h, dict) and "line" in h][-HISTORY:]
 
 
+def boot_time():
+    """Unix time the system booted, from /proc/stat (0 if unknown)."""
+    try:
+        for ln in open("/proc/stat"):
+            if ln.startswith("btime "):
+                return float(ln.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
+def clear_stale_mute():
+    """A mute only lasts until reboot: drop a muted file written before this boot.
+    Restarting the service (not the machine) keeps the mute."""
+    bt = boot_time()
+    try:
+        if bt and MUTE_FILE.stat().st_mtime < bt:
+            MUTE_FILE.unlink(missing_ok=True)
+            say("mute from before reboot cleared")
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
+
+
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    clear_stale_mute()
     history = load_history()
     log = DayLog()
     watch = Watcher(log)

@@ -143,7 +143,7 @@ pass "widget bar (21x17) and logo (25x20) sprites match assets/imp-sprite.json; 
 
 # state.json flags, mute expiry, "tell me more" cleanup (all offline)
 python3 -I - "$REPO/plugin/imp.py" <<'PY'
-import importlib.util, json, sys, time
+import importlib.util, json, os, sys, time
 spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -159,6 +159,14 @@ assert m.parse_mute("garbage", now) == (True, 0)
 m.OUT_DIR.mkdir(parents=True, exist_ok=True)
 m.MUTE_FILE.write_text(str(int(time.time()) - 5))
 assert m.mute_state() == (False, 0) and not m.MUTE_FILE.exists(), "expired mute file not removed"
+m.MUTE_FILE.write_text("")                                      # mute set before this boot
+os.utime(m.MUTE_FILE, (m.boot_time() - 60, m.boot_time() - 60))
+m.clear_stale_mute()
+assert not m.MUTE_FILE.exists(), "mute from before reboot not cleared"
+m.MUTE_FILE.write_text("")                                      # mute set since boot
+m.clear_stale_mute()
+assert m.MUTE_FILE.exists(), "mute set since boot was cleared"
+m.MUTE_FILE.unlink()
 until = int(time.time()) + 600
 m.MUTE_FILE.write_text(str(until))
 m._run.update(present=False, quiet=True, more={"for": "A line", "text": "More.", "at": 1})

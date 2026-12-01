@@ -418,13 +418,16 @@ BarWidget {
   // ---------------------------------------------------------------- view
   Rectangle {
     id: pill
-    anchors.verticalCenter: parent.verticalCenter
     anchors.right: parent.right
     anchors.rightMargin: Style.spacing.controlPaddingX / 2
     width: row.implicitWidth + Style.space(16)
+    // Whole-pixel y so the padding above the horns and below the chin can match.
+    y: Math.round((root.height - height) / 2)
     // Tall enough for the icon plus a little padding, never taller than the bar.
-    height: Math.max(0, Math.min(root.barSize,
+    // Same parity as the icon height, so the leftover splits evenly top and bottom.
+    readonly property int baseHeight: Math.max(0, Math.min(root.barSize,
                                  Math.max(root.barSize - Style.space(8), root.iconHeight + Style.space(4))))
+    height: baseHeight - ((baseHeight - root.iconHeight) % 2 !== 0 && baseHeight > root.iconHeight ? 1 : 0)
     radius: height / 2
     color: root.pillColor
   }
@@ -433,7 +436,9 @@ BarWidget {
     id: row
     // Whole-pixel position keeps the sprite cells crisp.
     x: Math.round(pill.x + Style.space(8))
-    y: Math.round((root.height - height) / 2)
+    // The row spans the pill exactly; the icon centers inside it below.
+    y: pill.y
+    height: pill.height
     spacing: Style.space(6)
     opacity: root.visualState === "away" ? 0.45 : 1
 
@@ -441,7 +446,7 @@ BarWidget {
       id: icon
       width: sprite.width
       height: sprite.height
-      y: Math.round((row.height - height) / 2)
+      y: Math.floor((row.height - height) / 2)
 
       Rectangle {
         anchors.centerIn: parent
