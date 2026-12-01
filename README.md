@@ -111,7 +111,7 @@ doubles the cell size to 42x34 for taller bars and is capped so it never overflo
 | Click | open / close the menu |
 | Middle-click | like: a brief glow, the line goes to `liked.md` and becomes an example |
 | Shift-click | never again: goes to `disliked.md`, the line is replaced |
-| Right-click | mute / unmute (until you unmute) |
+| Right-click | mute / unmute (until you unmute or reboot) |
 | Hover | the last few lines |
 
 The menu shows the full current line and how long ago it was said, plus:
@@ -158,7 +158,9 @@ If several apply, the first in this order wins: error, muted/quiet, thinking, aw
   `assets/imp-sprite.json` (the `bar` entry; `large` is the 25x20 logo, also shown in the click
   menu); `tests/smoke.sh` checks the widget's copies match.
 - **Mute.** The `muted` file being present means muted. Empty means until you unmute; a unix
-  timestamp means until then, after which the service removes the file by itself.
+  timestamp means until then, after which the service removes the file by itself. Any mute ends at
+  reboot: on start the service removes a `muted` file older than the boot time (restarting just
+  the service or the shell keeps it).
 - **Tell me more.** The widget touches `more`; the service asks the model for a short, factual
   explanation of the current line (same persona, `think: false`, "I'm not sure" rather than
   guessing) and stores it in `state.json`. It's user-initiated, so like a click for a new line it

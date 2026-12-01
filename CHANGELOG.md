@@ -15,8 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   colors and drawn at whole pixels with no fractional scaling. The 25x20 sprite remains the logo.
   The pill is sized to the 21x17 icon; the click menu still shows the full 25x20 sprite at 2x.
 - LICENSE and the README copyright use the GitHub handle ssarayev.
+- A mute now ends at reboot: on start the service removes a `muted` file written before the
+  current boot. Restarting only the service or the shell keeps the mute.
 
 ### Fixed
+- The bar pill sits on whole pixels and the icon is centered inside it, so the padding above the
+  horns matches the padding below the chin (it was about 3px above and none below).
 - The bar widget now polls until it can resolve its screen, so the `screen` setting works
   reliably on multi-monitor setups (Quickshell does not always notify when `QsWindow.window`
   is set).
