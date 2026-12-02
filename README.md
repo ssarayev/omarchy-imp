@@ -1,16 +1,14 @@
 # omarchy-imp
 
 <p align="center">
-  <img src="assets/imp-logo.png" alt="omarchy-imp logo: a small pixel-art imp" width="160">
+  <img src="assets/banner.png" alt="A pixel-art imp sitting on the M of the Omarchy wordmark">
 </p>
 
-**A kind, useful local-LLM familiar for your Omarchy / Hyprland bar.**
+**Your Omarchy bar's little imp, thinking out loud.**
 
 <p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;The laundry might need a turn before the evening sets in.&quot;" width="606"></p>
 
-The imp lives in your top bar and, about once a minute while you're at the computer, says one short,
-helpful or pleasant line: a nudge to take a break or drink water, a factual system note, an
-interesting fact tied to your interests, a quote, or some encouragement. It is at your service. It runs entirely on a local [Ollama](https://ollama.com) model. The default persona is Imp, a small familiar who lives in a narrow apartment between the clock and the tray, glad to help.
+This plugin is Imp's inner monologue, one short line at a time. About once a minute, while you're at the computer, it offers a helpful nudge (drink some water, stretch, take a break), a curious tangent, a small observation about the desktop, or a quiet system note. The words come from a local [Ollama](https://ollama.com) model on your own machine, so those thoughts stay private.
 
 ## Features
 
