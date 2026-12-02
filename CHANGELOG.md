@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `assets/imp-source.jpg`.
 - README screenshot (`assets/screenshot.png`) and `preview.png` recaptured from the live
   bar widget with the new icon (tight widget crop).
+- README intro notes that Imp is a familiar devoted to serving you, and that this is
+  the sole purpose of its existence.
 
 ## [0.2.1] - 2026-12-01
 

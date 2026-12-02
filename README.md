@@ -10,6 +10,8 @@
 
 This plugin is Imp's inner monologue, one short line at a time. About once a minute, while you're at the computer, it offers a helpful nudge (drink some water, stretch, take a break), a curious tangent, a small observation about the desktop, or a quiet system note. The words come from a local [Ollama](https://ollama.com) model on your own machine, so those thoughts stay private.
 
+Imp is a familiar devoted to serving you. That is the sole purpose of its existence.
+
 ## Features
 
 - **One line at a time**, in the bar, readable over any wallpaper, next to a small pixel-art imp
