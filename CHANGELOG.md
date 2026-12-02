@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- New imp face. The bar icon (21x17) and the logo (25x20, also shown at 2x in the click menu) are
+  now the same simplified imp head, each re-gridded from new source art at its own size. Both are
+  still drawn at whole pixels and neither is a fractional scale of the other; the theme tinting
+  (five tones) is unchanged. `assets/imp-sprite.json` and the sprites embedded in `BarWidget.qml`
+  carry the new grids.
+- Static assets redrawn from the new face: `assets/imp-logo.png` (464x384), `assets/imp.svg`
+  (25x20), `assets/imp-bar.svg` (now 21x17, was 16x14), `assets/imp-bar-16.png` (now 21x17, was
+  16x14), `assets/imp-bar-128.png` (now 168x136, 21x17 at 8x, was 128x112) and
+  `assets/imp-source.jpg`.
+- README screenshot (`assets/screenshot.png`) and `preview.png` recaptured from the live
+  bar widget with the new icon (tight widget crop).
+
 ## [0.2.1] - 2026-12-01
 
 ### Added

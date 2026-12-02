@@ -179,8 +179,10 @@ If several apply, the first in this order wins: error, muted/quiet, thinking, aw
   `error: ...`), `version`, and the last `more` answer. The service rewrites it whenever one of
   these changes, not only when there's a new line.
 - **The icon.** A 21x17 pixel-art imp, embedded in the widget and drawn at whole pixels (1 device
-  pixel per cell at the default scale). It is a hand-drawn smaller version of the 25x20 logo
-  sprite, not a scaled-down copy. Its five
+  pixel per cell at the default scale). The bar icon and the 25x20 logo are the same simplified
+  imp head, each re-gridded from the source art at its own size (21x17 for the bar, 25x20 for the
+  logo and click menu), so both stay on whole pixels and neither is a fractional scale of the
+  other. Its five
   tones come from the same colors the header uses, so it follows theme changes live: the base is
   the theme accent; the light tone mixes in the bar text color; the dark and shade tones mix in
   the bar background; the eyes and mouth are the bar background itself. The source pixels live in
