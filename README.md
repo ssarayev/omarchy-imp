@@ -6,7 +6,7 @@
 
 **Your Omarchy bar's little imp, thinking out loud.**
 
-<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;The laundry might need a turn before the evening sets in.&quot;" width="606"></p>
+<p align="center"><img src="assets/screenshot.png" alt="The imp in the Omarchy bar, showing the line &quot;You've been at it a while. Sip some water and roll your shoulders.&quot;" width="1044"></p>
 
 This plugin is Imp's inner monologue, one short line at a time. About once a minute, while you're at the computer, it offers a helpful nudge (drink some water, stretch, take a break), a curious tangent, a small observation about the desktop, or a quiet system note. The words come from a local [Ollama](https://ollama.com) model on your own machine, so those thoughts stay private.
 
