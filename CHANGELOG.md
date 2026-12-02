@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-01
+
 ### Added
 - Marketplace layout: the repo root is a valid Omarchy plugin (`manifest.json`, `BarWidget.qml`
   and a `preview.png` of the widget), so `omarchy plugin add
@@ -97,6 +99,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   local Ollama model, a Quickshell bar widget for Omarchy, the `imp` CLI, install and uninstall
   scripts, and an offline smoke test.
 
-[Unreleased]: https://github.com/ssarayev/omarchy-imp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ssarayev/omarchy-imp/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/ssarayev/omarchy-imp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ssarayev/omarchy-imp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ssarayev/omarchy-imp/releases/tag/v0.1.0

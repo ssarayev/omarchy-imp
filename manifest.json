@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.ssarayev.imp",
   "name": "Imp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": "ssarayev",
   "license": "MIT",
   "description": "A small, kind familiar that lives in the bar and offers helpful notes, system status and interesting facts, using a local Ollama model.",

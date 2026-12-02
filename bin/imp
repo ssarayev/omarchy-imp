@@ -11,7 +11,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 UNIT = "imp.service"
 HOME = Path.home()
 
