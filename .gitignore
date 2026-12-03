@@ -6,12 +6,14 @@
 /disliked.md
 /context/*.md
 !/context/*.example.md
+!/context/*.default.md
 config/about.md
 config/config.toml
 config/liked.md
 config/disliked.md
 config/context/*.md
 !config/context/*.example.md
+!config/context/*.default.md
 
 # Runtime state (cache dir contents)
 state.json

@@ -1,0 +1,158 @@
+# fresh.default.md: a bundled, neutral set of tangent seeds.
+# Used only when the user has no context/fresh.md, or that file is empty or all comments.
+# If you write your own fresh.md, it is used instead and none of these are mixed in.
+# Format: one TRUE, verifiable, timeless fact per line, under ~140 characters.
+# No opinions, no URLs, nothing personal, no brands, politics or medical advice.
+# Lines starting with # are ignored.
+- Light from the Sun takes about eight minutes to reach Earth
+- A day on Venus is longer than its year
+- Olympus Mons on Mars is the tallest volcano in the solar system, about 22 km high
+- Saturn's rings are made mostly of ice, with a little rock dust
+- Neutrinos from the Sun pass through Earth almost without interacting
+- The Moon is moving away from Earth by about 3.8 cm a year
+- Jupiter has the shortest day of the planets, rotating in under 10 hours
+- The carbon and oxygen in living things were formed inside stars
+- A giant storm on Jupiter, the Great Red Spot, has been seen for centuries
+- A teaspoon of neutron-star material would weigh billions of tonnes
+- The Sun is a typical main-sequence star, about 4.6 billion years old
+- Pluto takes 248 Earth years to orbit the Sun
+- The asteroid belt lies between the orbits of Mars and Jupiter
+- Water ice exists in permanently shadowed craters at the Moon's poles
+- The Milky Way and Andromeda galaxies are on a course to merge, far in the future
+- Io, a moon of Jupiter, is the most volcanically active body in the solar system
+- A solar eclipse can happen only at new moon, when the Moon passes between Earth and the Sun
+- Titan, Saturn's largest moon, has a thick atmosphere and lakes of liquid methane
+- The Kuiper belt is a ring of icy bodies beyond Neptune, of which Pluto is one
+- Octopuses have three hearts, and the main one stops beating while they swim
+- Bananas are berries botanically, while strawberries are not
+- Honey kept dry and sealed can last for millennia; pots from ancient tombs have still been edible
+- Many trees form visible rings that record their growing seasons
+- Blue whales are the largest animals known to have lived on Earth
+- Some kinds of bamboo can grow more than a metre in a single day
+- Sharks have a skeleton of cartilage, not bone
+- Wombats produce cube-shaped droppings
+- The axolotl can regenerate entire limbs
+- Polar bear fur is not white: each hair is transparent and hollow
+- A giraffe's tongue is dark, often bluish-black
+- Ants can lift many times their own body weight
+- The platypus is one of the few mammals that lay eggs
+- Leaves look green because they reflect green wavelengths of light and absorb the rest for photosynthesis
+- Coral reefs are built by tiny animals that secrete calcium carbonate
+- Migrating birds often use Earth's magnetic field as a compass
+- Tardigrades can survive the vacuum of space in a dried state
+- A woodpecker's tongue is so long that the hyoid that supports it wraps around the skull
+- Some bamboo species flower only once in several decades, then die
+- The first computer "bug" logged in 1947 was a real moth taped into a notebook
+- The Rosetta Stone carried the same text in three scripts and made Egyptian hieroglyphs readable again
+- The Library of Alexandria was among the great book collections of the ancient world
+- Paper was invented in China, centuries before it became common in Europe
+- The Antikythera mechanism is an ancient Greek device that modelled motions of the sky
+- Machu Picchu was built by the Inca in the 15th century, high in the Andes
+- The Magna Carta of 1215 limited the English king's power and influenced later charters of rights
+- Writing first appeared in Mesopotamia more than 5,000 years ago
+- The Silk Road was a network of trade routes linking East Asia with the Mediterranean
+- Easter Island's moai are carved stone figures, some still standing on the slopes
+- The zero as a number was developed in India and later spread west through Arabic scholarship
+- Pompeii was buried by the eruption of Vesuvius in 79 CE
+- The compass was used in China long before it guided ocean voyages in Europe
+- Göbekli Tepe in Anatolia is a stone ceremonial site older than the Egyptian pyramids
+- The Black Death in the 14th century killed a large share of Europe's population
+- The earliest surviving dated printed book is a Chinese Diamond Sutra from 868 CE
+- Cuneiform was written by pressing a reed stylus into clay tablets
+- The Great Wall of China is a series of walls built over many centuries, not one single ancient structure
+- The International Date Line is a convention that keeps the calendar in step around the globe
+- The word "bit" was shortened from "binary digit"
+- ASCII assigns letters and symbols to numbers so computers can store text
+- A byte is eight bits, and can represent 256 different values
+- UTF-8 can encode every Unicode character and is the usual encoding of the web
+- The first message sent over ARPANET in 1969 was "LO", from a failed attempt to type LOGIN
+- Unix time counts seconds since 1 January 1970, called the epoch
+- DNS turns human-readable names into numeric network addresses
+- A checksum is a short value used to detect whether data has changed in transit
+- Public-key cryptography uses two keys: one to encrypt or verify, another to decrypt or sign
+- The stack is a last-in, first-out structure; the queue is first-in, first-out
+- A hash function maps data of any size to a fixed-length fingerprint
+- The first widely used graphical web browsers appeared in the early 1990s
+- TCP retransmits lost packets so a stream of data can arrive complete
+- A regular expression is a pattern used to search and match text
+- Floating-point numbers approximate real values and cannot represent every decimal exactly
+- Git stores snapshots of a project as a directed graph of commits
+- IPv6 addresses are 128 bits long, far more than IPv4's 32 bits
+- The shebang line at the top of a script tells a Unix system which interpreter to run
+- Binary is a base-2 counting system, using only the digits 0 and 1
+- Water is densest at about 4 degrees Celsius
+- Ice floats on water because its crystal structure makes it less dense than the liquid
+- Sound travels faster in water than in air
+- A rainbow is sunlight spread into colours by refraction and reflection in raindrops
+- The sky looks blue because air molecules scatter shorter wavelengths of sunlight more strongly
+- Metals expand when heated, which is why bridges have expansion joints
+- Glass is a solid without a regular crystal lattice
+- A vacuum flask has a silvered gap that cuts heat transfer by radiation and conduction
+- Salt lowers the freezing point of water, which is why it is used on icy roads
+- Lightning is a giant electrical discharge, and thunder is the shock wave it makes in air
+- The Kelvin scale starts at absolute zero, where molecular motion is at a minimum
+- White light is a mix of colours; a prism or a diffraction grating can separate them
+- An object's weight depends on gravity; its mass does not
+- Capillary action lets water climb a narrow tube against gravity
+- Rust is iron oxide, formed when iron reacts with oxygen and moisture
+- A lever multiplies force by trading it for distance, around a fulcrum
+- The speed of light in vacuum is a constant, about 300,000 km per second
+- Evaporation cools a surface because the fastest molecules are the ones that leave
+- A compass needle aligns with Earth's magnetic field
+- Diamonds and graphite are both pure carbon, arranged in different crystal structures
+- The equator is about 40,075 km long
+- Earth is slightly flattened at the poles and bulges at the equator
+- The Mariana Trench is the deepest known part of the ocean
+- The Nile and the Amazon are Earth's two longest rivers; which is longer depends on how the source is measured
+- Africa is the only continent with land in all four hemispheres: north, south, east and west
+- Lake Baikal in Siberia is the world's deepest lake and holds the most fresh water of any lake
+- The Sahara is the largest hot desert on Earth
+- Greenwich Mean Time is based on the meridian that passes through Greenwich, in London
+- There is no land at the North Pole; it sits in the Arctic Ocean
+- The Antarctic ice sheet holds most of the world's fresh water
+- The Dead Sea's surface lies far below mean sea level
+- Iceland sits on the Mid-Atlantic Ridge, where two tectonic plates are moving apart
+- The Andes are the longest continental mountain range
+- Australia is the smallest of the world's continents
+- The Tropics of Cancer and Capricorn mark the farthest latitudes where the Sun can be directly overhead
+- A meridian is a line of longitude, running from pole to pole
+- The Pacific is the largest of the oceans
+- Victoria Falls lies on the Zambezi River, on the border of Zambia and Zimbabwe
+- The word "alphabet" comes from the first two letters of the Greek alphabet, alpha and beta
+- English gets most of its everyday short words from Germanic roots and many longer ones from Latin and French
+- A palindrome reads the same forwards and backwards, such as "level"
+- The pangram "The quick brown fox jumps over the lazy dog" uses every letter of the English alphabet
+- Mandarin Chinese characters usually stand for a syllable and a meaning, not a single sound alone
+- The International Phonetic Alphabet is a system for writing the sounds of any language
+- Sign languages are full natural languages, with their own grammar, not just gestures for spoken words
+- Click consonants are used as ordinary sounds in several languages of southern Africa
+- The letter ß (eszett) is used in German and historically stands for a double s
+- Spaces between words were not always written; many ancient texts ran the letters together
+- The ampersand & began as a ligature of the Latin letters e and t, for "et"
+- A haiku in Japanese is traditionally counted in sounds called on, not exactly English syllables
+- The word "robot" entered English from a Czech play in the 1920s
+- Most of the world's languages are not written with the Latin alphabet
+- A thesaurus groups words of similar meaning; a dictionary explains them
+- The oldest attested writing systems include cuneiform and Egyptian hieroglyphs
+- An alphabet has letters for consonants and vowels; an abjad mainly writes consonants
+- The tilde in the Spanish letter ñ began as a small mark standing for a following n
+- Esperanto is a constructed language, designed in the late 19th century to be easy to learn
+- A suspension bridge hangs its deck from cables slung between towers
+- Reinforced concrete is concrete with steel bars inside, so it can handle both compression and tension
+- A keystone is the central wedge that locks an arch in place
+- Gears change speed or torque by meshing teeth of different counts
+- A flywheel stores energy as rotation and smooths out pulses of work
+- The screw is an inclined plane wrapped around a shaft
+- A cantilever is a beam supported at one end and free at the other
+- Stainless steel resists rust because a thin layer of chromium oxide forms on its surface
+- A heat sink moves heat away from a hot part, usually into air or a liquid
+- Pneumatic tools are driven by compressed air
+- The watt is a unit of power: one joule of energy per second
+- A transformer changes voltage in an alternating-current circuit using paired coils
+- An aqueduct carries water across a distance, often on arches
+- A gyroscope resists changes to the direction of its spin and is used to sense orientation
+- The span of a bridge is the distance between its supports
+- Solder melts at a lower temperature than the metals it joins, so the joint can be made without melting the parts
+- A cam converts rotation into a back-and-forth motion
+- Ancient harbour concrete in many Mediterranean ports has lasted for two millennia in seawater
+- Low Earth orbit is a few hundred kilometres above the surface

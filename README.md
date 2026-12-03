@@ -94,7 +94,8 @@ old `imp` id. It keeps your config and cache; `--purge-config` deletes them too.
 ## Configure
 
 Everything lives in `~/.config/omarchy-imp/` and is picked up live, no restart needed.
-Lines starting with `#` are ignored; files named `*.example.md` are templates and are ignored too.
+Lines starting with `#` are ignored; files named `*.example.md` and `*.default.md` are templates
+or bundled defaults and are ignored as your own context.
 
 | File | What it is |
 |---|---|
@@ -102,9 +103,14 @@ Lines starting with `#` are ignored; files named `*.example.md` are templates an
 | `persona.md` | who the imp is and how it talks (default: Imp) |
 | `about.md` | who you are, so the imp can be useful (first ~15 lines used) |
 | `context/*.md` | short notes: `projects`, `interests`, `callbacks`, `lore`, ... one or two per line (first ~12 lines each) |
-| `context/fresh.md` | true tangent seeds, meant to be replaced regularly by your coding agent |
+| `context/fresh.md` | true tangent seeds, meant to be replaced regularly by your coding agent. Until you write this file (or if it is only comments), tangents use a small random sample from a bundled set of neutral facts (`fresh.default.md`). Your own `fresh.md` is used instead and is never mixed with that set |
 | `liked.md` | lines you liked; used as examples of your taste |
 | `disliked.md` | lines you hated; similar lines are filtered out |
+
+`./install.sh` and `imp init` will create starter `about.md`, `interests.md`, `projects.md` and
+`callbacks.md` only if those files are missing, so a fresh install is useful from day one. Edit
+them when you want the imp to know you; they are never overwritten. You do not have to write a
+`fresh.md` for tangents to have something true to go on.
 
 The main settings in `config.toml` (defaults shown):
 
@@ -309,8 +315,9 @@ terminal titles, prompts and raw model replies are never logged**, except with `
 `config.toml`, `IMP_DEBUG=1`, or when you run `imp.py --dry-run` yourself (which prints to your
 terminal and writes nothing).
 
-Don't commit your personal files (`about.md`, `context/*.md`, `liked.md`, `disliked.md`,
-`config.toml`) if you fork this repo; `.gitignore` covers them.
+Don't commit your personal files (`about.md`, `context/*.md` other than `*.example.md` and
+`*.default.md`, `liked.md`, `disliked.md`, `config.toml`) if you fork this repo; `.gitignore`
+covers them, and `scripts/leak-scan.sh` (also run from `tests/smoke.sh`) fails if they sneak in.
 
 ## Troubleshooting
 

@@ -1,5 +1,4 @@
 # projects.md: what you're working on. Copy to projects.md (`imp init`) and edit.
 # Lines starting with # are ignored; only the first ~12 lines / 1500 characters are used.
-- Project X: a CLI tool for something, currently in beta
-- Project Y: a side project, learning a new language
-- The dotfiles and desktop setup
+# A neutral starter, useful as-is. Add your real projects when you want the imp to know them.
+- The everyday desktop and the tools on it

@@ -239,8 +239,9 @@ def cmd_init(_):
         print("no templates found (run install.sh first)", file=sys.stderr)
         return 1
     if created:
-        print("\nThese contain placeholders (\"Your name\", \"Project X\"). Edit them, or delete the ones "
-              "you don't want: the imp works fine without them.")
+        print("\nThese are neutral starters. Edit them to tell the imp about you, or leave them: "
+              "it is useful either way. A bundled set of facts is used for tangents until you "
+              "write your own context/fresh.md.")
     return 0
 
 
@@ -581,6 +582,17 @@ def cmd_doctor(_):
     d.check("presence", doc_presence, st, model, bool(reachable))
     if not (CONF_DIR / "about.md").exists():
         print("note  no about.md yet: `imp init` creates one from the example")
+    def _has_body(path):
+        try:
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#"):
+                    return True
+        except OSError:
+            return False
+        return False
+    if not _has_body(CONF_DIR / "context" / "fresh.md"):
+        print("note  no fresh.md yet: tangent seeds come from the bundled defaults until you add your own")
     c = d.counts
     print(f"\n{c['ok']} ok, {c['warn']} warnings, {c['fail']} failures")
     return 1 if c["fail"] else 0

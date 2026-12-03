@@ -25,7 +25,10 @@ Everything you'd want to change lives in ~/.config/omarchy-imp/
   context/*.md    short context files; one or two are used per line
   liked.md        lines you liked (middle-click); used as examples
   disliked.md     lines you hated (shift-click); avoided
-Files named *.example.md are templates and are ignored.
+Files named *.example.md are templates and are ignored. A bundled
+  context/fresh.default.md is used for tangent seeds only when the user has
+  no fresh.md, or that file is empty or all comments; a real fresh.md is
+  never mixed with the defaults.
 
 Runtime files in ~/.cache/omarchy-imp/ (IMP_CACHE_DIR, or $XDG_CACHE_HOME/omarchy-imp):
   state.json      latest line + history + flags (present, quiet, muted,
@@ -1153,19 +1156,77 @@ def describe(s, log):
     return "\n".join(lines + extras[:2])
 
 
+def is_template_context(path):
+    """Templates and bundled defaults are not the user's own context files."""
+    name = path.name
+    return name.endswith(".example.md") or name.endswith(".default.md")
+
+
 def user_context_files():
-    """The user's context files: context/*.md, never the *.example.md templates."""
+    """The user's context files: context/*.md, never *.example.md or *.default.md."""
     try:
         return sorted(p for p in (CONF_DIR / "context").glob("*.md")
-                      if p.is_file() and not p.name.endswith(".example.md"))
+                      if p.is_file() and not is_template_context(p))
     except Exception:
         return []
+
+
+def bundled_fresh_path():
+    """Bundled tangent seeds: next to a copied imp.py, in the repo checkout, or a
+    reference copy in the config dir."""
+    here = Path(__file__).resolve().parent
+    for p in (
+        here / "fresh.default.md",
+        here.parent / "config" / "context" / "fresh.default.md",
+        CONF_DIR / "context" / "fresh.default.md",
+    ):
+        if p.is_file():
+            return p
+    return None
+
+
+def fact_lines(path):
+    """All non-comment fact lines from a markdown list file."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return []
+    lines = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("- "):
+            s = s[2:].strip()
+        if s:
+            lines.append(s)
+    return lines
+
+
+def user_fresh_body():
+    """Usable lines from the user's fresh.md, or "" if missing, empty or all comments."""
+    p = CONF_DIR / "context" / "fresh.md"
+    return text_file(p, 1500, 12) if p.is_file() else ""
+
+
+def sample_bundled_fresh(n_min=6, n_max=8):
+    """A random sample of bundled default facts, or "" if the file is missing."""
+    path = bundled_fresh_path()
+    if not path:
+        return ""
+    lines = fact_lines(path)
+    if not lines:
+        return ""
+    k = min(len(lines), random.randint(n_min, n_max))
+    pick = random.sample(lines, k)
+    return "\n".join(f"- {l}" for l in pick)
 
 
 def context_files(mode):
     files = user_context_files()
     by_name = {p.stem: p for p in files}
     picked = []
+    bundled = ""
     if mode == "lore" and "lore" in by_name:
         picked.append(by_name["lore"])
     if mode == "callback":
@@ -1174,13 +1235,32 @@ def context_files(mode):
                 picked.append(by_name[name])
                 break
     if mode == "tangent":
-        seeds = [by_name[n] for n in ("fresh", "self-fresh") if n in by_name]
-        if seeds:
-            picked.append(random.choice(seeds))
+        # A real fresh.md is used as before and is never mixed with the defaults.
+        # If it is missing, empty or all comments, a small sample of the bundled
+        # set stands in for it. self-fresh.md, if present, can still be chosen.
+        if user_fresh_body():
+            seeds = [by_name[n] for n in ("fresh", "self-fresh") if n in by_name]
+            if seeds:
+                picked.append(random.choice(seeds))
+        else:
+            seeds = [by_name[n] for n in ("self-fresh",) if n in by_name]
+            bundled = sample_bundled_fresh()
+            choices = []
+            if bundled:
+                choices.append("bundled")
+            if seeds:
+                choices.append("self-fresh")
+            if choices:
+                pick = random.choice(choices)
+                if pick == "self-fresh":
+                    picked.append(seeds[0])
+                    bundled = ""
     rest = [p for p in files if p not in picked]
     random.shuffle(rest)
     picked += rest[:max(0, 2 - len(picked))]
     out = []
+    if bundled:
+        out.append(f"[fresh]\n{bundled}")
     for p in picked:
         body = text_file(p, 1500, 12)
         if body:
@@ -1965,6 +2045,14 @@ def dry_run():
     print(f"persona:      {'persona.md' if text_file(CONF_DIR / 'persona.md') else 'built-in fallback'}")
     print(f"about.md:     {'yes' if text_file(CONF_DIR / 'about.md') else 'no'}")
     print(f"context:      {', '.join(ctx) if ctx else 'none'}")
+    if user_fresh_body():
+        fresh_src = "user fresh.md"
+    elif bundled_fresh_path():
+        n = len(fact_lines(bundled_fresh_path()))
+        fresh_src = f"bundled defaults ({n} facts; used when fresh.md is missing or empty)"
+    else:
+        fresh_src = "none"
+    print(f"fresh seeds:  {fresh_src}")
     try:   # read-only: an expired timed mute is reported, not deleted
         muted, until = parse_mute(MUTE_FILE.read_text(errors="replace")[:64], time.time())
     except OSError:

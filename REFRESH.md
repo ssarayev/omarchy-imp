@@ -11,7 +11,8 @@ The fix is to let something smarter keep that context current. Your frontier mod
 - update `about.md` and `context/*.md` (projects, interests, callbacks, lore),
 - **replace `context/fresh.md`** with 4-8 true, surprising facts tied to your interests. These are
   tangent seeds: the local model is bad at recalling facts on its own, but good at riffing on the
-  ones it's given,
+  ones it's given. Until that file has your own lines, tangents use a bundled set of neutral
+  facts; your `fresh.md` replaces that set completely (nothing is mixed in),
 - tune the cadence and the line mix in `config.toml` based on what you've been liking.
 
 There are two ways to do it:

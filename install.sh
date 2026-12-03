@@ -226,6 +226,7 @@ else
   run install -m644 "$REPO_DIR/manifest.json" "$PLUGIN_DIR/manifest.json"
   run install -m644 "$REPO_DIR/BarWidget.qml" "$PLUGIN_DIR/BarWidget.qml"
   run install -m644 "$REPO_DIR/plugin/imp.py" "$PLUGIN_DIR/imp.py"
+  run install -m644 "$REPO_DIR/config/context/fresh.default.md" "$PLUGIN_DIR/fresh.default.md"
   ok "plugin files copied"
 fi
 
@@ -248,11 +249,18 @@ PY
 fi
 copy_if_missing "$REPO_DIR/config/persona.md" "$CONFIG_DIR/persona.md"
 copy_if_missing "$REPO_DIR/config/context/lore.example.md" "$CONFIG_DIR/context/lore.md"
-# Reference templates: always refreshed (the service ignores *.example.md).
+# Neutral starters, only if the user has not already written these files.
+copy_if_missing "$REPO_DIR/config/about.example.md" "$CONFIG_DIR/about.md"
+copy_if_missing "$REPO_DIR/config/context/interests.example.md" "$CONFIG_DIR/context/interests.md"
+copy_if_missing "$REPO_DIR/config/context/projects.example.md" "$CONFIG_DIR/context/projects.md"
+copy_if_missing "$REPO_DIR/config/context/callbacks.example.md" "$CONFIG_DIR/context/callbacks.md"
+# Do not create fresh.md here: if it is missing or empty, the bundled defaults are used.
+# Reference templates: always refreshed (the service ignores *.example.md and *.default.md).
 run install -m644 "$REPO_DIR/config/config.example.toml" "$REPO_DIR/config/about.example.md" \
   "$REPO_DIR/config/refresh-prompt.md" "$CONFIG_DIR/"
 run install -m644 "$REPO_DIR"/config/context/*.example.md "$CONFIG_DIR/context/"
-ok "templates refreshed (*.example.md, refresh-prompt.md)"
+run install -m644 "$REPO_DIR/config/context/fresh.default.md" "$CONFIG_DIR/context/fresh.default.md"
+ok "templates refreshed (*.example.md, fresh.default.md, refresh-prompt.md)"
 
 # ------------------------------------------------------------------ CLI
 step "Installing the imp command to $BIN_DIR"
@@ -402,7 +410,7 @@ esac
 
 # ------------------------------------------------------------------ done
 step "Next steps"
-say "  1. imp init            create about.md and context/*.md, then edit their placeholders"
+say "  1. imp init            create any missing starter files (never overwrites); edit them to personalize"
 say "  2. imp doctor          check Ollama, the model, tools and the service"
 say "  3. Click the imp for its menu (new line, copy, like, mute 1h, tell me more); hover for the last few lines"
 say "  Keep it fresh: see REFRESH.md (imp refresh-prompt)"

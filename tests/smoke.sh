@@ -16,8 +16,9 @@ pass() { printf 'ok   %s\n' "$*"; }
 python3 -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' \
   "$REPO/plugin/imp.py" "$REPO/bin/imp"
 pass "python parses"
-for f in "$REPO/install.sh" "$REPO/uninstall.sh" "$REPO/tests/smoke.sh"; do bash -n "$f"; done
+for f in "$REPO/install.sh" "$REPO/uninstall.sh" "$REPO/tests/smoke.sh" "$REPO/scripts/leak-scan.sh"; do bash -n "$f"; done
 pass "bash -n"
+bash "$REPO/scripts/leak-scan.sh"
 
 v=$(python3 -I "$REPO/plugin/imp.py" --version)
 [[ $v == "omarchy-imp "* ]]
@@ -88,6 +89,65 @@ python3 -I "$REPO/bin/imp" init >/dev/null
 python3 -I "$REPO/bin/imp" init | grep -q 'kept'
 python3 -I "$REPO/plugin/imp.py" --dry-run | grep -q 'about.md:     yes'
 pass "imp init (copies only if missing)"
+
+# Bundled defaults: count, length, and tangent sampling (user fresh.md is exclusive).
+python3 -I - "$REPO" "$IMP_CONFIG_DIR" <<'PY'
+import importlib.util, os, random, subprocess, sys
+from pathlib import Path
+repo, conf = Path(sys.argv[1]), Path(sys.argv[2])
+text = (repo / "config/context/fresh.default.md").read_text()
+facts = []
+for line in text.splitlines():
+    s = line.strip()
+    if not s or s.startswith("#"):
+        continue
+    if s.startswith("- "):
+        s = s[2:].strip()
+    facts.append(s)
+assert 140 <= len(facts) <= 200, len(facts)
+assert len(set(facts)) == len(facts), "duplicate facts"
+assert all(1 <= len(f) <= 140 for f in facts), "fact length"
+assert all("http://" not in f.lower() and "https://" not in f.lower() and "www." not in f.lower() for f in facts)
+ignored = subprocess.run(["git", "check-ignore", "-q", "config/context/fresh.default.md"], cwd=repo)
+assert ignored.returncode == 1, "fresh.default.md is ignored by git"
+
+os.environ["IMP_CONFIG_DIR"] = str(conf)
+os.environ["IMP_CACHE_DIR"] = str(conf.parent / "cache-defaults")
+os.environ["IMP_OLLAMA"] = "http://127.0.0.1:9"
+spec = importlib.util.spec_from_file_location("imp_service", repo / "plugin" / "imp.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+
+# After init, fresh.md is a commented template: no usable body, so defaults apply.
+assert m.user_fresh_body() == ""
+for pth in (conf / "context").glob("*.md"):
+    if pth.name not in ("fresh.md", "fresh.default.md"):
+        pth.unlink()
+body = m.sample_bundled_fresh(6, 8)
+lines = [l[2:].strip() for l in body.splitlines() if l.startswith("- ")]
+assert 6 <= len(lines) <= 8, lines
+assert all(l in facts for l in lines)
+ctx = m.context_files("tangent")
+assert ctx.startswith("[fresh]"), ctx
+ctx_lines = [l[2:].strip() for l in ctx.splitlines() if l.startswith("- ")]
+assert 6 <= len(ctx_lines) <= 8, ctx
+assert all(l in facts for l in ctx_lines)
+
+# A real fresh.md is used alone; defaults are not mixed in.
+(conf / "context" / "fresh.md").write_text("- UNIQUE_USER_FACT_XYZ about a made-up seed\n")
+assert "UNIQUE_USER_FACT_XYZ" in m.user_fresh_body()
+random.seed(0)
+seen_default = 0
+for _ in range(20):
+    ctx = m.context_files("tangent")
+    assert "UNIQUE_USER_FACT_XYZ" in ctx
+    for f in facts:
+        if f in ctx:
+            seen_default += 1
+            break
+assert seen_default == 0, "bundled defaults were mixed into a user fresh.md"
+print("bundled facts ok", len(facts))
+PY
+pass "bundled default facts and tangent sampling"
 
 python3 -I "$REPO/bin/imp" refresh-prompt | grep -q 'Never touch'
 python3 -I "$REPO/bin/imp" help | grep -q doctor
@@ -494,6 +554,7 @@ grep -q 'bar layout still has the old plugin id' "$TMP/doctor-old.txt"
 inst "$H" "$REPO/install.sh" --no-service >"$TMP/inst1.txt" 2>&1 || { cat "$TMP/inst1.txt" >&2; exit 1; }
 [[ ! -e $P/imp ]]
 for f in manifest.json BarWidget.qml imp.py; do cmp -s "$P/$NEW_ID/$f" "$REPO/$( [[ $f == imp.py ]] && echo plugin/)$f"; done
+cmp -s "$P/$NEW_ID/fresh.default.md" "$REPO/config/context/fresh.default.md"
 grep -qx "ExecStart=/usr/bin/python3 -I $P/$NEW_ID/imp.py" "$H/units/imp.service"
 ls "$H/.config/omarchy/shell.json.bak."* >/dev/null
 python3 -I - "$H/.config/omarchy/shell.json" "$NEW_ID" <<'PY'

@@ -7,6 +7,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- A bundled set of about 150 neutral, timeless tangent facts (`config/context/fresh.default.md`).
+  When `context/fresh.md` is missing, empty or all comments, a random sample of 6-8 of these is
+  used for tangent lines. A user `fresh.md` is used as before and is never mixed with the
+  defaults. `install.sh` installs the file with the plugin and as a reference copy; `uninstall.sh`
+  removes the plugin copy with the plugin dir.
+- Neutral starter `about.md`, `interests.md`, `projects.md` and `callbacks.md` on a fresh install
+  (and from `imp init`), created only if those files are missing, so the plugin is useful from
+  day one without overwriting anything you already wrote.
+- `scripts/leak-scan.sh` (also run from `tests/smoke.sh`) fails if personal config files are
+  tracked or if tracked files contain personal markers.
+
 ### Changed
 - New imp face. The bar icon (21x17) and the logo (25x20, also shown at 2x in the click menu) are
   now the same simplified imp head, each re-gridded from new source art at its own size. Both are
