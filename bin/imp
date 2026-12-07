@@ -65,9 +65,14 @@ def configured_model():
     return os.environ.get("IMP_MODEL") or "gemma3:12b"
 
 
-def touch(name):
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    (CACHE_DIR / name).touch()
+def touch(name, text=""):
+    """Replace CACHE_DIR/NAME atomically with an owner-only file holding TEXT."""
+    CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = CACHE_DIR / f".{name}.{os.getpid()}.tmp"
+    tmp.unlink(missing_ok=True)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(text)
+    tmp.replace(CACHE_DIR / name)
 
 
 def template(rel):
@@ -137,10 +142,8 @@ def mute_info():
 
 
 def cmd_mute(args):
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    path = CACHE_DIR / "muted"
     if not args:
-        path.write_text("")          # empty file: muted until `imp unmute`
+        touch("muted")               # empty file: muted until `imp unmute`
         print("muted (until `imp unmute`)")
         return 0
     secs = parse_duration(args[0])
@@ -148,9 +151,7 @@ def cmd_mute(args):
         print(f"imp: can't read duration '{args[0]}' (try 1h, 30m or a number of minutes)", file=sys.stderr)
         return 2
     until = int(time.time()) + secs
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(str(until))
-    tmp.replace(path)
+    touch("muted", str(until))
     print(f"muted until {time.strftime('%H:%M', time.localtime(until))}")
     return 0
 

@@ -18,6 +18,8 @@ SyslogIdentifier=imp
 Restart=on-failure
 RestartSec=15
 Nice=10
+# The cache holds project names and repo paths: keep every file it writes owner-only.
+UMask=0077
 # Used only when config.toml doesn't set `model`:
 #Environment=IMP_MODEL=gemma3:12b
 #Environment=IMP_OLLAMA=http://127.0.0.1:11434

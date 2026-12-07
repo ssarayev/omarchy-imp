@@ -508,6 +508,57 @@ PY
 grep -q '^SyslogIdentifier=imp$' "$REPO/systemd/imp.service"
 pass "privacy: no titles in the day log or info logs; journald priority prefixes"
 
+# Cache privacy: under umask 022 the cache dir comes out 0700 and its files 0600,
+# and a cache left loose by an older version is tightened when the service starts.
+before=$bad
+(umask 022
+ IMP_CACHE_DIR=$TMP/privcache python3 -I - "$REPO/plugin/imp.py" <<'PY'
+import importlib.util, os, stat, sys
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+bad = []
+def want(p, mode):
+    got = stat.S_IMODE(os.lstat(p).st_mode)
+    if got != mode:
+        bad.append(f"{p.name} is {got:o}, want {mode:o}")
+def cache_ok(when):
+    want(m.OUT_DIR, 0o700)
+    for p in sorted(m.OUT_DIR.iterdir()):
+        want(p, 0o600)
+    for b in bad:
+        print(f"FAIL cache privacy ({when}): {b}")
+    return not bad
+m.write_state([{"line": "A line", "at": 1, "mode": "tangent"}])
+log = m.DayLog()
+log.tick({"present": True, "pages": [], "song": None,
+          "focus": {"app": "foot", "title": "", "project": "proj", "branch": "main", "top": "/tmp/proj"}}, 10)
+log.save()
+m.remember_topic("Lighthouses once burned whale oil in their lamps", "tangent", 15)
+history = [{"line": "A liked line", "at": 1, "mode": "tangent"}]
+m.rate(history, "like")
+want(m.CONF_DIR / "liked.md", 0o600)
+ok = cache_ok("new files")
+m.OUT_DIR.chmod(0o755)                     # what an older version left behind
+for p in m.OUT_DIR.iterdir():
+    p.chmod(0o644)
+bad.clear()
+start = getattr(m, "tighten_cache", None)  # the first thing main() does
+if start is None:
+    print("FAIL cache privacy: no startup step tightens an existing cache")
+    sys.exit(1)
+start()
+sys.exit(0 if cache_ok("after startup") and ok else 1)
+PY
+) || bad=$((bad + 1))
+(umask 022
+ IMP_CACHE_DIR=$TMP/privcli python3 -I "$REPO/bin/imp" new >/dev/null
+ IMP_CACHE_DIR=$TMP/privcli python3 -I "$REPO/bin/imp" mute 1h >/dev/null)
+expect "imp new / mute create a 0700 cache dir" test "$(stat -c %a "$TMP/privcli")" = 700
+expect "imp new creates a 0600 poke file" test "$(stat -c %a "$TMP/privcli/poke")" = 600
+expect "imp mute creates a 0600 muted file" test "$(stat -c %a "$TMP/privcli/muted")" = 600
+expect "imp.service sets UMask=0077" grep -qx 'UMask=0077' "$REPO/systemd/imp.service"
+((bad == before)) && pass "cache privacy: 0700 dir, 0600 files under umask 022; loose cache tightened at start"
+
 # imp doctor: never crashes, fails (exit 1) without Ollama/plugin/service, shows TOML error lines.
 mkdir -p "$TMP/home"
 rc=0; HOME=$TMP/home python3 -I "$REPO/bin/imp" doctor >"$TMP/doctor.txt" 2>&1 || rc=$?

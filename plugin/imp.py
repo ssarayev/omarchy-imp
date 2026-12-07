@@ -58,6 +58,7 @@ import os
 import random
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -164,10 +165,41 @@ def read_json(path, limit=256 * 1024):
         return None
 
 
+def private_dir(path):
+    """Create PATH owner-only (0700); tighten it if it exists, is ours and is looser."""
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = path.stat()
+    if st.st_uid == os.geteuid() and st.st_mode & 0o077:
+        path.chmod(0o700)
+
+
+def write_private(path, text):
+    """Replace PATH atomically with an owner-only (0600) file holding TEXT."""
+    private_dir(path.parent)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with open(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def write_json(path, data):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False))
-    tmp.replace(path)
+    write_private(path, json.dumps(data, ensure_ascii=False))
+
+
+def tighten_cache():
+    """Make the cache owner-only: older versions left it at the umask default."""
+    private_dir(OUT_DIR)
+    me = os.geteuid()
+    for p in OUT_DIR.iterdir():
+        st = p.lstat()
+        if stat.S_ISREG(st.st_mode) and st.st_uid == me and st.st_mode & 0o077:
+            p.chmod(0o600)
 
 
 PRIORITY = {"debug": 7, "info": 6, "warning": 4, "err": 3}
@@ -1474,7 +1506,6 @@ def remember_topic(line, mode, limit, now=None):
         return
     now = time.time() if now is None else now
     items = load_topics(limit, now) + [{"k": kw, "at": int(now)}]
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
     write_json(TOPICS_FILE, items[-limit:])
 
 
@@ -1753,8 +1784,7 @@ def self_refresh_due(cfg):
 def self_refresh(cfg, log):
     """Ask the local model for a few tangent seeds and write context/self-fresh.md.
     Never touches fresh.md (that one belongs to the frontier refresh)."""
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    SELF_REFRESH_STAMP.write_text(str(int(time.time())))   # stamped first: one attempt per period
+    write_private(SELF_REFRESH_STAMP, str(int(time.time())))   # stamped first: one attempt per period
     prompt = self_refresh_prompt(log)
     if not prompt:
         say("self-refresh skipped: no about.md / interests.md / projects.md to go on")
@@ -1766,16 +1796,13 @@ def self_refresh(cfg, log):
             hours = max(1.0, float((cfg.get("refresh") or {}).get("self_refresh_hours", 24)))
         except (TypeError, ValueError):
             hours = 24.0
-        SELF_REFRESH_STAMP.write_text(str(int(time.time() - hours * 3600 + 3600)))
+        write_private(SELF_REFRESH_STAMP, str(int(time.time() - hours * 3600 + 3600)))
         raise
     seeds = validate_seeds(raw)
     if not seeds:
         say("self-refresh: fewer than 2 usable seeds, kept the previous file")
         return False
-    SELF_FRESH_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = SELF_FRESH_FILE.with_suffix(".tmp")
-    tmp.write_text(SELF_FRESH_HEADER + "\n" + "\n".join(seeds) + "\n")
-    tmp.replace(SELF_FRESH_FILE)
+    write_private(SELF_FRESH_FILE, SELF_FRESH_HEADER + "\n" + "\n".join(seeds) + "\n")
     say(f"self-refresh: wrote {len(seeds)} seeds to {SELF_FRESH_FILE.name}")
     return True
 
@@ -1796,7 +1823,6 @@ def state_flags():
 
 
 def write_state(history, status=None):
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
     last = history[-1] if history else {}
     flags = state_flags()
     _run["flags"] = flags
@@ -1841,15 +1867,18 @@ def rate(history, kind):
     if not history or history[-1].get("rating") == kind:
         return False
     line = history[-1]["line"]
-    CONF_DIR.mkdir(parents=True, exist_ok=True)
     other = CONF_DIR / ("disliked.md" if kind == "like" else "liked.md")
     try:  # changed your mind: take it out of the other list
         kept = [l for l in other.read_text().splitlines() if l.strip() != f"- {line}"]
-        other.write_text("\n".join(kept) + "\n")
+        write_private(other, "\n".join(kept) + "\n")
     except FileNotFoundError:
         pass
-    with open(CONF_DIR / ("liked.md" if kind == "like" else "disliked.md"), "a") as f:
-        f.write(f"- {line}\n")
+    mine = CONF_DIR / ("liked.md" if kind == "like" else "disliked.md")
+    try:
+        old = mine.read_text()
+    except FileNotFoundError:
+        old = ""
+    write_private(mine, old + f"- {line}\n")
     history[-1]["rating"] = kind
     return True
 
@@ -1885,7 +1914,7 @@ def clear_stale_mute():
 
 
 def main():
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    tighten_cache()
     clear_stale_mute()
     history = load_history()
     log = DayLog()
@@ -2098,7 +2127,7 @@ def dry_run():
 
 def once():
     """Generate one line now, write state, exit. Needs Ollama."""
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    tighten_cache()
     cfg = config()
     _log["debug"] = debug_enabled(cfg)
     _run["model"] = cfg["model"]

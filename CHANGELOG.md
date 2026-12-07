@@ -42,6 +42,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   other file stops the install before anything is written; `--force` backs it up to
   `NAME.bak.TIMESTAMP` and replaces it. Both files are written to a temp file and renamed into
   place. `uninstall.sh` only stops, disables and removes a unit and launcher that are Imp's.
+- The cache (day logs with project names and repo paths, `state.json`, topics) is owner-only:
+  the service and `imp` create its directory 0700 and every file 0600 whatever the umask, the
+  service tightens a cache left looser by an older version when it starts, and `imp.service`
+  sets `UMask=0077`. Files the service writes in the config dir (`liked.md`, `disliked.md`,
+  `context/self-fresh.md`) are 0600 too, still readable and editable by you.
 
 ## [0.2.1] - 2026-12-01
 
