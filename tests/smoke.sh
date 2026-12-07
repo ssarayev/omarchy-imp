@@ -196,6 +196,20 @@ assert m.status_facts({"cpu": 23.4, "ram_used": 12.1, "ram_total": 30.4,
 PY
 pass "self-refresh validator / clean"
 
+# Roast was removed from the product. A later commit still had to delete it from the
+# README and the example config. Unknown mode names are ignored in code; do not document it.
+python3 -I - "$REPO" <<'PY'
+import sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+rule = ("That kind was removed; unknown mode names are ignored in code. "
+        "Do not document roast in the README or config/config.example.toml.")
+for rel in ("README.md", "config/config.example.toml"):
+    if "roast" in (repo / rel).read_text(encoding="utf-8").lower():
+        raise SystemExit(f"{rel} mentions roast. {rule}")
+PY
+pass "README and example config do not mention roast"
+
 # The bar icon embeds the "bar" (21x17) sprite and the menu embeds the "large" (25x20) logo;
 # both must match assets/imp-sprite.json exactly, and the bar icon is never fractionally scaled.
 python3 -I - "$REPO" <<'PY'
