@@ -265,16 +265,21 @@ def config():
         else:
             cfg[k] = v
     try:
-        cfg["gap_seconds"] = max(TICK, float(cfg["gap_seconds"]))
-    except (TypeError, ValueError):
+        gap = cfg["gap_seconds"]
+        if isinstance(gap, bool):
+            raise TypeError
+        cfg["gap_seconds"] = max(TICK, float(gap))
+    except (TypeError, ValueError, OverflowError):
         cfg["gap_seconds"] = DEFAULTS["gap_seconds"]
     cfg["candidates"] = cfg_num(cfg, "candidates", 1, 8)
     cfg["min_score"] = cfg_num(cfg, "min_score", 0, 10)
     cfg["topic_memory"] = cfg_num(cfg, "topic_memory", 0, 100)
-    if not isinstance(cfg.get("triggers"), dict):
-        cfg["triggers"] = dict(DEFAULTS["triggers"])
-    for k in ("cpu_temp_c", "gpu_temp_c"):
-        cfg["triggers"][k] = cfg_num(cfg["triggers"], k, 0, 150, DEFAULTS["triggers"][k])
+    cfg["model"] = _model(cfg.get("model"))
+    cfg["debug"] = _flag(cfg.get("debug"), DEFAULTS["debug"])
+    cfg["modes"] = _modes(cfg.get("modes"))
+    cfg["signals"] = _signals(cfg.get("signals"))
+    cfg["triggers"] = _triggers(cfg.get("triggers"))
+    cfg["refresh"] = _refresh(cfg.get("refresh"))
     return cfg
 
 
@@ -287,6 +292,84 @@ def cfg_num(table, key, lo, hi, default=None):
         return int(max(lo, min(hi, float(v))))
     except (KeyError, TypeError, ValueError, OverflowError):
         return DEFAULTS[key] if default is None else default
+
+
+def _flag(value, default):
+    return value if isinstance(value, bool) else default
+
+
+def _model(value):
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return DEFAULTS["model"]
+
+
+def _string_list(value, default):
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return list(value)
+    return list(default)
+
+
+def _modes(value):
+    """Known mode weights. A non-table, or a weight that isn't a number, uses the default."""
+    value = value if isinstance(value, dict) else {}
+    out = {}
+    for key, default in DEFAULTS["modes"].items():
+        try:
+            raw = value.get(key, default)
+            if isinstance(raw, bool):
+                raise TypeError
+            out[key] = max(0.0, float(raw))
+        except (TypeError, ValueError, OverflowError):
+            out[key] = float(default)
+    return out
+
+
+def _signals(value):
+    """Signal table. A non-table, or a key of the wrong type, uses that key's default."""
+    value = value if isinstance(value, dict) else {}
+    out = {}
+    for key, default in DEFAULTS["signals"].items():
+        raw = value.get(key, default)
+        if isinstance(default, bool):
+            out[key] = _flag(raw, default)
+        elif isinstance(default, str):
+            out[key] = raw if isinstance(raw, str) else default
+        elif isinstance(default, list):
+            out[key] = _string_list(raw, default)
+        else:
+            out[key] = raw
+    return out
+
+
+def _triggers(value):
+    value = value if isinstance(value, dict) else {}
+    out = {}
+    for key, default in DEFAULTS["triggers"].items():
+        raw = value.get(key, default)
+        if isinstance(default, bool):
+            out[key] = _flag(raw, default)
+        else:
+            out[key] = cfg_num({key: raw}, key, 0, 150, default)
+    return out
+
+
+def _refresh(value):
+    value = value if isinstance(value, dict) else {}
+    default = DEFAULTS["refresh"]
+    try:
+        hours = value.get("self_refresh_hours", default["self_refresh_hours"])
+        if isinstance(hours, bool):
+            raise TypeError
+        hours = max(1, int(float(hours)))
+    except (TypeError, ValueError, OverflowError):
+        hours = default["self_refresh_hours"]
+    return {
+        "self_refresh": _flag(value.get("self_refresh", default["self_refresh"]), default["self_refresh"]),
+        "self_refresh_hours": hours,
+    }
 
 
 _noted = {}

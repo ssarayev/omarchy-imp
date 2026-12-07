@@ -35,6 +35,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   from a local model. The title line is now "at your service" (was "thinking out loud");
   the earlier "inner monologue" wording is gone.
 
+### Fixed
+- A `config.toml` value of the wrong type no longer crashes the service. `signals`, `modes`,
+  `triggers` or `refresh` set to something other than a table, a bad flag, a bad number, or an
+  `extra_repos` value that is not a list of strings, is replaced with its default.
+
 ## [0.2.1] - 2026-12-01
 
 ### Added
