@@ -732,15 +732,24 @@ def cpu_temp(sensors):
     return round(max(cpuish)) if cpuish else None
 
 
-def gpu_temp(sensors, st=None):
-    """nvidia-smi's reading when system_stats has one, else amdgpu's "edge" sensor."""
+def gpu_reading(sensors, st=None):
+    """(degrees C, source) for the GPU. source is "nvidia-smi" or "amdgpu".
+
+    nvidia-smi when system_stats has a temperature, otherwise amdgpu's edge sensor.
+    imp doctor must print this pair; it does not choose the sensor itself.
+    """
     g = (st or {}).get("gpu") or {}
-    if g.get("temp") is not None:
-        return round(g["temp"])
+    temp = g.get("temp")
+    if isinstance(temp, (int, float)) and not isinstance(temp, bool):
+        return round(temp), "nvidia-smi"
     for name, temps in sensors:
-        if name == "amdgpu":
-            return round(temps.get("edge", max(temps.values())))
-    return None
+        if name == "amdgpu" and temps:
+            return round(temps.get("edge", max(temps.values()))), "amdgpu"
+    return None, None
+
+
+def gpu_temp(sensors, st=None):
+    return gpu_reading(sensors, st)[0]
 
 
 def temperatures(st=None, root=None):

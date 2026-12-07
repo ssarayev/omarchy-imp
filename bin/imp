@@ -416,22 +416,22 @@ def doc_sensors(d, mod):
     if mod is None:
         d.warn("temperature sensors not checked (service imp.py not found)")
         return
-    # Prefer nvidia-smi the same way imp.py does (system_stats -> gpu_temp).
     st = None
     try:
         st = mod.system_stats()
     except Exception:
         st = None
-    t = mod.temperatures(st)
-    nvidia = ((st or {}).get("gpu") or {}).get("temp")
-    if t["cpu"] is not None:
-        d.ok(f"CPU temperature readable: {t['cpu']}C")
+    sensors = mod.hwmon_sensors()
+    cpu = mod.cpu_temp(sensors)
+    gpu, source = mod.gpu_reading(sensors, st)
+    if cpu is not None:
+        d.ok(f"CPU temperature readable: {cpu}C")
     else:
         d.warn(f"no CPU temperature in {mod.HWMON} (cpu_temp_c alerts won't fire)")
-    if nvidia is not None:
-        d.ok(f"GPU temperature readable: {round(nvidia)}C (nvidia-smi)")
-    elif t["gpu"] is not None:
-        d.ok(f"GPU temperature readable: {t['gpu']}C (amdgpu hwmon)")
+    if source == "nvidia-smi":
+        d.ok(f"GPU temperature readable: {gpu}C (nvidia-smi)")
+    elif source == "amdgpu":
+        d.ok(f"GPU temperature readable: {gpu}C (amdgpu hwmon)")
     elif shutil.which("nvidia-smi"):
         d.warn("nvidia-smi found but GPU temperature unreadable: gpu_temp_c alerts won't fire")
     else:

@@ -411,6 +411,9 @@ assert m.cpu_temp([("cpu_thermal", {"temp1": 61.2})]) == 61
 assert m.cpu_temp([("acpitz", {"temp1": 45})]) is None and m.cpu_temp([]) is None
 assert m.gpu_temp(sensors) == 70                                 # amdgpu edge
 assert m.gpu_temp(sensors, {"gpu": {"temp": 77}}) == 77          # nvidia-smi wins
+assert m.gpu_reading(sensors, {"gpu": {"temp": 77}}) == (77, "nvidia-smi")
+assert m.gpu_reading(sensors) == (70, "amdgpu")
+assert m.gpu_reading([]) == (None, None)
 assert m.temperatures(root=tmp / "missing") == {"cpu": None, "gpu": None}
 assert m.status_facts({"cpu": 40, "cpu_temp": 92, "gpu_temp": 70}) == "CPU 40%, 92C; GPU 70C"
 
@@ -459,6 +462,43 @@ assert p["mode"] == "nudge" and "Never mock the failure" in p["prompt"]
 assert m.line_prompt(cfg, s, log, ["the user just came back after 12 minutes away"], [])["mode"] in m.MODES
 PY
 pass "triggers: git branch, hwmon temps, alarm hysteresis, focus change, steering"
+
+# imp doctor must report gpu_reading()'s value and source, not a second decision.
+python3 -I - "$REPO/plugin/imp.py" "$REPO/bin/imp" "$TMP/hw" <<'PY'
+import contextlib, importlib.machinery, importlib.util, io, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+loader = importlib.machinery.SourceFileLoader("imp_cli", sys.argv[2])
+cli = importlib.util.module_from_spec(importlib.util.spec_from_loader("imp_cli", loader))
+loader.exec_module(cli)
+sensors = m.hwmon_sensors(Path(sys.argv[3]))
+rule = ("imp doctor reported a different GPU temperature than gpu_reading(). "
+        "Print that function's degrees and source; do not choose the sensor again in bin/imp.")
+
+def doctor_line(stats):
+    class Mod:
+        HWMON = Path("/unused")
+        def system_stats(_self):
+            return stats
+        def hwmon_sensors(_self, root=None):
+            return sensors
+        def cpu_temp(_self, found):
+            return m.cpu_temp(found)
+        def gpu_reading(_self, found, st=None):
+            return m.gpu_reading(found, st)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        cli.doc_sensors(cli.Doctor(), Mod())
+    temp, source = m.gpu_reading(sensors, stats)
+    label = {"nvidia-smi": "nvidia-smi", "amdgpu": "amdgpu hwmon"}[source]
+    line = f"GPU temperature readable: {temp}C ({label})"
+    assert line in buf.getvalue(), rule + "\n" + buf.getvalue()
+
+doctor_line({"gpu": {"temp": 77}})   # nvidia-smi 77, amdgpu edge 70: the service uses 77
+doctor_line({})                       # no nvidia reading: amdgpu edge
+PY
+pass "imp doctor GPU line matches gpu_reading"
 
 # Privacy: titles are never logged at info level or stored in the day log.
 python3 -I - "$REPO/plugin/imp.py" <<'PY'

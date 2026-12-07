@@ -35,6 +35,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   from a local model. The title line is now "at your service" (was "thinking out loud");
   the earlier "inner monologue" wording is gone.
 
+### Fixed
+- `imp doctor` reports the GPU temperature from the same reading as the service
+  (nvidia-smi when that has a temperature, otherwise the amdgpu hwmon edge sensor).
+
 ## [0.2.1] - 2026-12-01
 
 ### Added
