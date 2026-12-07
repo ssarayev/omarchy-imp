@@ -71,6 +71,74 @@ assert m.config()["candidates"] == 4 and m.config()["min_score"] == 6
 PY
 pass "config.example.toml matches DEFAULTS"
 
+# A wrong type in config.toml used to crash the next tick (signals = false,
+# modes = "tangent", refresh = 1, extra_repos = 4). The service replaces that
+# value with its default instead.
+python3 -I - "$REPO/plugin/imp.py" "$TMP" "$REPO" <<'PY'
+import importlib.util, sys, time
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+tmp, repo = Path(sys.argv[2]), Path(sys.argv[3])
+fix = ("config() let a wrong type through. Keep signals, modes, triggers and refresh "
+       "as tables, extra_repos as a list of strings, and replace a bad value with its default.")
+
+def load(text):
+    d = tmp / "bad-config"
+    d.mkdir(exist_ok=True)
+    (d / "config.toml").write_text(text)
+    m.CONF_DIR = d
+    m.OUT_DIR = tmp / "bad-cache"
+    m.OUT_DIR.mkdir(exist_ok=True)
+    return m.config()
+
+cfg = load('model = 3\ndebug = "yes"\ngap_seconds = true\nsignals = false\nmodes = "tangent"\nrefresh = 1\ntriggers = false\n')
+try:
+    m._slow["updates_at"] = time.time()
+    m._slow["slow_at"] = time.time()
+    m.choose_mode(cfg, [])
+    assert m.self_refresh_due(cfg) is False
+    m.snapshot(cfg, m.DayLog(readonly=True))
+except Exception as e:
+    raise SystemExit(f"{fix} Tick crashed ({type(e).__name__}: {e}).") from e
+assert isinstance(cfg["signals"], dict) and cfg["signals"]["music"] is True, fix
+assert isinstance(cfg["modes"], dict) and set(cfg["modes"]) == set(m.DEFAULTS["modes"]), fix
+assert isinstance(cfg["triggers"], dict) and cfg["triggers"]["cpu_temp_c"] == 90, fix
+assert isinstance(cfg["refresh"], dict) and cfg["refresh"]["self_refresh"] is False, fix
+assert cfg["gap_seconds"] == m.DEFAULTS["gap_seconds"] and cfg["model"] == m.DEFAULTS["model"], fix
+assert cfg["debug"] is False, fix
+
+cfg = load('[signals]\nextra_repos = 4\nobsidian_notes = "yes"\nmusic = false\n'
+           '[modes]\ntangent = "lots"\nroast = 10\n'
+           '[triggers]\nfocus_change = "no"\ncpu_temp_c = "hot"\n'
+           '[refresh]\nself_refresh = "yes"\n')
+try:
+    m.snapshot(cfg, m.DayLog(readonly=True))
+    m.choose_mode(cfg, [])
+    m.self_refresh_due(cfg)
+except Exception as e:
+    raise SystemExit(f"{fix} Tick crashed ({type(e).__name__}: {e}).") from e
+assert cfg["signals"]["extra_repos"] == [] and cfg["signals"]["obsidian_notes"] is False, fix
+assert cfg["signals"]["music"] is False, fix
+assert cfg["modes"]["tangent"] == m.DEFAULTS["modes"]["tangent"], fix
+assert "roast" not in cfg["modes"], fix
+assert cfg["triggers"]["focus_change"] is True and cfg["triggers"]["cpu_temp_c"] == 90, fix
+assert cfg["refresh"]["self_refresh"] is False, fix
+
+cfg = load('[signals]\nextra_repos = "~/code"\n')
+assert cfg["signals"]["extra_repos"] == ["~/code"], fix
+
+m.CONF_DIR = tmp / "good-config"
+m.CONF_DIR.mkdir()
+(m.CONF_DIR / "config.toml").write_text((repo / "config/config.example.toml").read_text())
+good = m.config()
+assert good["modes"] == {k: float(v) for k, v in m.DEFAULTS["modes"].items()}, good["modes"]
+assert good["signals"] == m.DEFAULTS["signals"], good["signals"]
+assert good["triggers"] == m.DEFAULTS["triggers"] and good["refresh"] == m.DEFAULTS["refresh"]
+assert good["model"] == m.DEFAULTS["model"] and good["debug"] is False and good["gap_seconds"] == 60
+PY
+pass "bad config types use defaults and do not crash a tick"
+
 python3 -I "$REPO/plugin/imp.py" --dry-run >"$TMP/dry1.txt"
 grep -q 'built-in fallback' "$TMP/dry1.txt"
 pass "--dry-run with no config"
