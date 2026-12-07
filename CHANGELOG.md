@@ -35,6 +35,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   from a local model. The title line is now "at your service" (was "thinking out loud");
   the earlier "inner monologue" wording is gone.
 
+### Security
+- `install.sh` no longer overwrites a `~/.local/bin/imp` or `imp.service` that omarchy-imp did
+  not install, and never writes through a symlink there. Imp's own files carry a
+  `# Managed by omarchy-imp` line (older Imp files are recognised by their first lines). Any
+  other file stops the install before anything is written; `--force` backs it up to
+  `NAME.bak.TIMESTAMP` and replaces it. Both files are written to a temp file and renamed into
+  place. `uninstall.sh` only stops, disables and removes a unit and launcher that are Imp's.
+
 ## [0.2.1] - 2026-12-01
 
 ### Added

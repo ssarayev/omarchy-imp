@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Managed by omarchy-imp: install.sh replaces this file and uninstall.sh removes it.
 """imp: control omarchy-imp, the helpful familiar in your bar. Stdlib only."""
 
 import json

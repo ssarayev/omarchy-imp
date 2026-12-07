@@ -42,17 +42,27 @@ run() {
 
 ((DRY)) && echo "Dry run: nothing will be changed."
 
-# service
-if command -v systemctl >/dev/null; then
-  if systemctl --user cat imp.service >/dev/null 2>&1; then
+# is_imp_file PATH: PATH is (or links to) a launcher or unit that omarchy-imp installed:
+# it carries the "Managed by omarchy-imp" marker, or the first lines every older
+# launcher ("""imp: control omarchy-imp, ...) or unit (# omarchy-imp service. ...) had.
+is_imp_file() {
+  local top
+  [[ -f $1 ]] && top=$(head -n 5 -- "$1" 2>/dev/null) &&
+    grep -qE '^# Managed by omarchy-imp|^"""imp: control omarchy-imp, |^# omarchy-imp service\. ' <<<"$top"
+}
+
+# service: stopped and removed only if the unit file is Imp's
+UNIT_FILE=$UNIT_DIR/imp.service
+if is_imp_file "$UNIT_FILE"; then
+  if command -v systemctl >/dev/null; then
     run systemctl --user disable --now imp.service || warn "could not stop/disable imp.service"
     ok "stopped and disabled imp.service"
   fi
-fi
-if [[ -f $UNIT_DIR/imp.service ]]; then
-  run rm -f "$UNIT_DIR/imp.service"
+  run rm -f "$UNIT_FILE"
   command -v systemctl >/dev/null && { run systemctl --user daemon-reload || true; }
-  ok "removed $UNIT_DIR/imp.service"
+  ok "removed $UNIT_FILE"
+elif [[ -e $UNIT_FILE || -L $UNIT_FILE ]]; then
+  warn "$UNIT_FILE wasn't installed by omarchy-imp; left it and its service alone"
 fi
 
 # The id in DIR/manifest.json, or "" if there is none or it doesn't parse.
@@ -100,13 +110,11 @@ if [[ $OLD_PLUGIN_DIR != "$PLUGIN_DIR" ]]; then
 fi
 
 # CLI: only if it's ours
-if [[ -e $BIN_DIR/imp || -L $BIN_DIR/imp ]]; then
-  if [[ -L $BIN_DIR/imp ]] || grep -q 'omarchy-imp' "$BIN_DIR/imp" 2>/dev/null; then
-    run rm -f "$BIN_DIR/imp"
-    ok "removed $BIN_DIR/imp"
-  else
-    warn "$BIN_DIR/imp isn't the omarchy-imp CLI; left alone"
-  fi
+if is_imp_file "$BIN_DIR/imp"; then
+  run rm -f "$BIN_DIR/imp"
+  ok "removed $BIN_DIR/imp"
+elif [[ -e $BIN_DIR/imp || -L $BIN_DIR/imp ]]; then
+  warn "$BIN_DIR/imp isn't the omarchy-imp CLI; left alone"
 fi
 
 # widget entry in shell.json, only if present

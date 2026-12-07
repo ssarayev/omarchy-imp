@@ -12,6 +12,10 @@ export IMP_PLUGIN_DIR=$TMP/plugin PYTHONDONTWRITEBYTECODE=1
 unset IMP_MODEL IMP_DEBUG IMP_LOG_PREFIX IMP_HWMON_DIR JOURNAL_STREAM
 
 pass() { printf 'ok   %s\n' "$*"; }
+# expect WHAT CMD...: a check that records a failure and keeps going, so one run
+# shows every broken scenario; the run fails at the end if any did.
+bad=0
+expect() { local what=$1; shift; "$@" || { printf 'FAIL %s\n' "$what"; bad=$((bad + 1)); }; }
 
 python3 -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' \
   "$REPO/plugin/imp.py" "$REPO/bin/imp"
@@ -596,6 +600,66 @@ inst "$H" "$REPO/uninstall.sh" >/dev/null 2>&1
 cmp -s "$H/.config/omarchy/shell.json" "$TMP/shell3.json"
 pass "install.sh / uninstall.sh: copy install, \"imp\" migration, in-place checkout, foreign dir kept"
 
+# 4. someone else's launcher and unit: refused (non-zero, nothing installed), left
+# byte-for-byte alone by install and uninstall; --force backs them up first.
+before=$bad
+H=$TMP/ih4
+mkdir -p "$H/bin" "$H/units"
+printf '#!/bin/sh\necho my own imp\n' >"$H/bin/imp"
+printf '[Service]\nExecStart=/usr/bin/true\n' >"$H/units/imp.service"
+cp "$H/bin/imp" "$TMP/own-imp"; cp "$H/units/imp.service" "$TMP/own-unit"
+rc=0; inst "$H" "$REPO/install.sh" --no-service >"$TMP/inst4.txt" 2>&1 || rc=$?
+expect "install refuses a foreign launcher and unit (exit $rc)" test "$rc" -ne 0
+expect "install says why it refused" grep -q 'not installed by omarchy-imp' "$TMP/inst4.txt"
+expect "a refused install installs nothing" test ! -e "$H/.config/omarchy/plugins/$NEW_ID"
+expect "foreign launcher unchanged by install" cmp -s "$H/bin/imp" "$TMP/own-imp"
+expect "foreign unit unchanged by install" cmp -s "$H/units/imp.service" "$TMP/own-unit"
+rc=0; inst "$H" "$REPO/install.sh" --no-service --dry-run >/dev/null 2>&1 || rc=$?
+expect "--dry-run predicts the refusal (exit $rc)" test "$rc" -ne 0
+inst "$H" "$REPO/uninstall.sh" >/dev/null 2>&1 || true
+expect "foreign launcher unchanged by uninstall" cmp -s "$H/bin/imp" "$TMP/own-imp"
+expect "foreign unit unchanged by uninstall" cmp -s "$H/units/imp.service" "$TMP/own-unit"
+rc=0; inst "$H" "$REPO/install.sh" --no-service --force >/dev/null 2>&1 || rc=$?
+expect "--force installs over foreign files (exit $rc)" test "$rc" -eq 0
+expect "--force backs up the launcher" cmp -s "$TMP/own-imp" "$(ls "$H/bin/imp.bak."* 2>/dev/null | head -n1)"
+expect "--force backs up the unit" cmp -s "$TMP/own-unit" "$(ls "$H/units/imp.service.bak."* 2>/dev/null | head -n1)"
+expect "--force installs the launcher" cmp -s "$H/bin/imp" "$REPO/bin/imp"
+
+# 5. imp.service is a symlink to someone else's file: refused, target untouched.
+H=$TMP/ih5
+mkdir -p "$H/units"
+printf 'precious\n' >"$TMP/victim"
+ln -s "$TMP/victim" "$H/units/imp.service"
+rc=0; inst "$H" "$REPO/install.sh" --no-service >/dev/null 2>&1 || rc=$?
+expect "install refuses a symlinked unit (exit $rc)" test "$rc" -ne 0
+expect "symlinked unit target unchanged" test "$(cat "$TMP/victim")" = precious
+expect "symlinked unit is still the symlink" test -L "$H/units/imp.service"
+
+# 6. upgrade over an older Imp install (no marker line yet): replaced in place, no
+# backups. A launcher symlink to an Imp launcher is replaced, never written through.
+H=$TMP/ih6
+mkdir -p "$H/bin" "$H/units"
+grep -v '^# Managed by omarchy-imp' "$REPO/bin/imp" >"$TMP/dev-imp"
+cp "$TMP/dev-imp" "$TMP/dev-imp.orig"
+ln -s "$TMP/dev-imp" "$H/bin/imp"
+grep -v '^# Managed by omarchy-imp' "$REPO/systemd/imp.service" | sed 's#@IMP_PY@#/old/imp.py#' >"$H/units/imp.service"
+rc=0; inst "$H" "$REPO/install.sh" --no-service >"$TMP/inst6.txt" 2>&1 || rc=$?
+expect "install upgrades an older Imp launcher and unit (exit $rc)" test "$rc" -eq 0
+expect "upgraded launcher is the new one, as a file" cmp -s "$H/bin/imp" "$REPO/bin/imp"
+expect "upgraded launcher is no longer the symlink" test ! -L "$H/bin/imp"
+expect "the old symlink's target is unchanged" cmp -s "$TMP/dev-imp" "$TMP/dev-imp.orig"
+expect "upgraded unit has the new ExecStart" grep -qx "ExecStart=/usr/bin/python3 -I $H/.config/omarchy/plugins/$NEW_ID/imp.py" "$H/units/imp.service"
+expect "an upgrade makes no backups" test -z "$(ls "$H/bin" "$H/units" | grep '\.bak\.' || true)"
+rc=0; inst "$H" "$REPO/install.sh" --no-service >/dev/null 2>&1 || rc=$?
+expect "re-running the installer works (exit $rc)" test "$rc" -eq 0
+
+# 7. --dry-run changes nothing.
+H=$TMP/ih7
+mkdir -p "$H"
+inst "$H" "$REPO/install.sh" --no-service --dry-run >/dev/null 2>&1 || true
+expect "--dry-run creates nothing" test -z "$(find "$H" -mindepth 1 -print -quit)"
+((bad == before)) && pass "install.sh / uninstall.sh: foreign launcher, unit and symlink refused and kept; --force backs up; older Imp upgraded"
+
 # Optional: qmllint, if installed. Unresolved qs.* / Quickshell imports are expected
 # outside the shell, so only a crash or a syntax error fails the test.
 QMLLINT=$(command -v qmllint || command -v qmllint6 || command -v /usr/lib/qt6/bin/qmllint || true)
@@ -606,4 +670,5 @@ if [[ -n $QMLLINT ]]; then
   fi
   pass "qmllint (warnings about unresolved imports are fine)"
 fi
+if ((bad)); then echo "$bad check(s) failed" >&2; exit 1; fi
 echo "all good"

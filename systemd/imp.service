@@ -1,3 +1,4 @@
+# Managed by omarchy-imp: install.sh replaces this file and uninstall.sh removes it.
 # omarchy-imp service. Template: install.sh replaces @IMP_PY@ with the real path
 # of the service script (PLUGIN_DIR/imp.py for a copied install, or
 # PLUGIN_DIR/plugin/imp.py when PLUGIN_DIR is a marketplace git checkout) and

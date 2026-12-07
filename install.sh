@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # omarchy-imp installer. User-level only, idempotent, never uses sudo.
-# Usage: ./install.sh [--add-widget] [--no-service] [--model NAME] [--pull] [--yes] [--dry-run]
+# Usage: ./install.sh [--add-widget] [--no-service] [--model NAME] [--pull] [--yes] [--force] [--dry-run]
 set -euo pipefail
 
 REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -17,7 +17,7 @@ SHELL_JSON=$OMARCHY_DIR/shell.json
 OLLAMA_URL=${IMP_OLLAMA:-http://127.0.0.1:11434}
 DEFAULT_MODEL=gemma3:12b
 
-ADD_WIDGET=0 NO_SERVICE=0 YES=0 DRY=0 PULL=0 MODEL_ARG=""
+ADD_WIDGET=0 NO_SERVICE=0 YES=0 DRY=0 PULL=0 FORCE=0 MODEL_ARG=""
 
 usage() {
   cat <<EOF
@@ -33,6 +33,8 @@ An older install under the plugin id "$OLD_PLUGIN_ID" is migrated: its bar entry
   --model NAME   model for a newly created config.toml (default $DEFAULT_MODEL)
   --pull         run 'ollama pull' for a missing model without asking
   --yes          don't ask questions (never pulls unless --pull is also given)
+  --force        replace an imp launcher or imp.service that omarchy-imp did not install,
+                 after backing it up to NAME.bak.TIMESTAMP (without it, the install stops)
   --dry-run      print what would happen, change nothing
   -h, --help     this help
 
@@ -53,12 +55,15 @@ while (($#)); do
     --model=*) MODEL_ARG=${1#--model=} ;;
     --pull) PULL=1 ;;
     --yes|-y) YES=1 ;;
+    --force) FORCE=1 ;;
     --dry-run|-n) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
+LAUNCHER=$BIN_DIR/imp
+UNIT_FILE=$UNIT_DIR/imp.service
 
 say()  { printf '%s\n' "$*"; }
 ok()   { printf '  ok    %s\n' "$*"; }
@@ -114,6 +119,45 @@ same_dir() {
   [[ $(cd "$1" && pwd -P) == "$(cd "$2" && pwd -P)" ]]
 }
 
+# is_imp_file PATH: PATH is (or links to) a launcher or unit that omarchy-imp installed:
+# it carries the "Managed by omarchy-imp" marker, or the first lines every older
+# launcher ("""imp: control omarchy-imp, ...) or unit (# omarchy-imp service. ...) had.
+is_imp_file() {
+  local top
+  [[ -f $1 ]] && top=$(head -n 5 -- "$1" 2>/dev/null) &&
+    grep -qE '^# Managed by omarchy-imp|^"""imp: control omarchy-imp, |^# omarchy-imp service\. ' <<<"$top"
+}
+
+# claim DST: may DST be replaced? Yes if it is missing or Imp's. Anything else is
+# refused, unless --force, which backs it up first (a symlink is kept as a symlink).
+claim() {
+  local dst=$1 bak
+  [[ -e $dst || -L $dst ]] || return 0
+  is_imp_file "$dst" && return 0
+  if [[ -d $dst && ! -L $dst ]]; then
+    warn "$dst is a directory; move it away and re-run"; return 1
+  fi
+  if ((!FORCE)); then
+    warn "$dst exists and was not installed by omarchy-imp; refusing to replace it."
+    warn "  Move it away, or re-run with --force to back it up and replace it."
+    return 1
+  fi
+  bak=$dst.bak.$(date +%Y%m%d-%H%M%S)
+  run cp -a -- "$dst" "$bak"
+  ((DRY)) || ok "backed up $dst to $bak"
+}
+
+# put_file MODE DST: write stdin to DST atomically. The data goes to a mktemp file in
+# DST's directory, which is renamed over DST: a symlink at DST is replaced, never followed.
+put_file() {
+  local mode=$1 dst=$2 tmp
+  mkdir -p -- "$(dirname -- "$dst")"
+  tmp=$(mktemp -- "$(dirname -- "$dst")/.imp-install.XXXXXX")
+  if cat >"$tmp" && chmod "$mode" "$tmp" && mv -fT -- "$tmp" "$dst"; then return 0; fi
+  rm -f -- "$tmp"
+  return 1
+}
+
 ask() {  # ask "question" -> 0 if y
   local reply
   ((YES)) && return 1
@@ -134,8 +178,16 @@ if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)';
 fi
 ok "$(python3 -V 2>&1)"
 if [[ ! -x /usr/bin/python3 ]]; then
-  warn "/usr/bin/python3 not found; the service unit uses it. Edit ExecStart in $UNIT_DIR/imp.service."
+  warn "/usr/bin/python3 not found; the service unit uses it. Edit ExecStart in $UNIT_FILE."
 fi
+# Before anything is written: the launcher and the unit must be Imp's to replace.
+claimed=1
+claim "$LAUNCHER" || claimed=0
+claim "$UNIT_FILE" || claimed=0
+if ((!claimed)); then
+  warn "nothing was installed"; exit 1
+fi
+ok "$LAUNCHER and $UNIT_FILE are free or omarchy-imp's own"
 if [[ -d $OMARCHY_DIR ]]; then
   ok "Omarchy config found"
 else
@@ -264,15 +316,19 @@ ok "templates refreshed (*.example.md, fresh.default.md, refresh-prompt.md)"
 
 # ------------------------------------------------------------------ CLI
 step "Installing the imp command to $BIN_DIR"
-run install -Dm755 "$REPO_DIR/bin/imp" "$BIN_DIR/imp"
-ok "$BIN_DIR/imp"
+if ((DRY)); then
+  say "  [dry-run] would write $LAUNCHER"
+else
+  put_file 755 "$LAUNCHER" <"$REPO_DIR/bin/imp"
+  ok "$LAUNCHER"
+fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) warn "$BIN_DIR is not on your PATH; add it or call $BIN_DIR/imp" ;;
 esac
 
 # ------------------------------------------------------------------ service
-step "Installing imp.service to $UNIT_DIR"
+step "Installing $UNIT_FILE"
 case $IMP_PY in
   *[[:space:]]*) warn "plugin path contains spaces; systemd's ExecStart may need quoting" ;;
 esac
@@ -286,11 +342,10 @@ if [[ -n $env_lines ]]; then
   unit=${unit/\[Service\]$'\n'/[Service]$'\n'$env_lines}
 fi
 if ((DRY)); then
-  say "  [dry-run] would write $UNIT_DIR/imp.service with ExecStart=/usr/bin/python3 -I $IMP_PY"
+  say "  [dry-run] would write $UNIT_FILE with ExecStart=/usr/bin/python3 -I $IMP_PY"
 else
-  mkdir -p "$UNIT_DIR"
-  printf '%s\n' "$unit" >"$UNIT_DIR/imp.service"
-  ok "$UNIT_DIR/imp.service"
+  printf '%s\n' "$unit" | put_file 644 "$UNIT_FILE"
+  ok "$UNIT_FILE"
 fi
 
 if ! command -v systemctl >/dev/null; then
