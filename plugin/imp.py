@@ -216,12 +216,15 @@ def dbg(msg):
 
 
 def run(cmd, timeout=2, env=None):
-    """Run a helper command; missing binaries, errors and timeouts all give ""."""
+    """Stdout of a helper, or "" if it is missing, exits non-zero, or times out."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                              env={**os.environ, **env} if env else None).stdout
-    except Exception:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, **env} if env else None)
+    except (OSError, subprocess.SubprocessError):
         return ""
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout or ""
 
 
 def short(s, n):

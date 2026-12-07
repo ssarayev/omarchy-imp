@@ -35,6 +35,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   from a local model. The title line is now "at your service" (was "thinking out loud");
   the earlier "inner monologue" wording is gone.
 
+### Fixed
+- A helper command that fails (it is missing, exits non-zero, or times out) no longer has its
+  stdout treated as a result. A failing `checkupdates` is not counted as pending package updates.
+
 ## [0.2.1] - 2026-12-01
 
 ### Added

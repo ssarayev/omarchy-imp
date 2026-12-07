@@ -165,6 +165,37 @@ assert prompt in open(f"{repo}/REFRESH.md").read(), "REFRESH.md and config/refre
 PY
 pass "REFRESH.md prompt in sync"
 
+# A helper that prints an error and exits non-zero must not count as success.
+# checkupdates doing that used to be reported as pending package updates.
+python3 -I - "$REPO/plugin/imp.py" "$TMP" <<'PY'
+import importlib.util, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+tmp = Path(sys.argv[2])
+rule = ('run() returned stdout from a failed command. Return "" when a helper is missing, '
+        'exits non-zero, or times out, so checkupdates and the other helpers cannot be parsed as success.')
+lie = tmp / "lie.sh"
+lie.write_text("#!/bin/sh\necho 'error: database is locked'\nexit 1\n")
+lie.chmod(0o755)
+truth = tmp / "truth.sh"
+truth.write_text("#!/bin/sh\necho hello\n")
+truth.chmod(0o755)
+assert m.run([str(lie)]) == "", rule
+assert m.run([str(truth)]).strip() == "hello"
+assert m.run([str(tmp / "missing-bin")]) == ""
+fake = tmp / "fakebin"
+fake.mkdir()
+(fake / "checkupdates").write_text("#!/bin/sh\necho 'error: database is locked'\nexit 1\n")
+(fake / "checkupdates").chmod(0o755)
+os.environ["PATH"] = str(fake) + os.pathsep + os.environ.get("PATH", "")
+m._slow["updates_at"] = 0
+m._slow["updates"] = None
+got = m.slow_signals({}, [])["updates"]
+assert got == 0, rule + f" updates={got!r}"
+PY
+pass "failed helper commands contribute no stdout"
+
 python3 -I - "$REPO/plugin/imp.py" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
