@@ -118,21 +118,27 @@ def parse_duration(text):
     return secs if 0 < secs <= 7 * 86400 else None
 
 
-def mute_info():
-    """(muted, until): an empty muted file = until unmuted (until 0), a timestamp = until then."""
-    try:
-        text = (CACHE_DIR / "muted").read_text(errors="replace")[:64].strip()
-    except OSError:
-        return False, 0
+def parse_mute(text, now):
+    """Same pairs as plugin/imp.py parse_mute. tests/smoke.sh compares them."""
+    text = (text or "").strip()
     if not text:
         return True, 0
     try:
-        until = int(float(text))
-    except ValueError:
+        until = float(text)
+    except (TypeError, ValueError):
         return True, 0
-    if until <= time.time():
-        return False, 0      # expired; the service removes the file on its next tick
-    return True, until
+    if until != until or abs(until) == float("inf") or until <= now:
+        return False, 0
+    return True, int(until)
+
+
+def mute_info():
+    """(muted, until) from the muted file, using parse_mute."""
+    try:
+        text = (CACHE_DIR / "muted").read_text(errors="replace")[:64]
+    except OSError:
+        return False, 0
+    return parse_mute(text, time.time())
 
 
 def cmd_mute(args):

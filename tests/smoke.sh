@@ -221,21 +221,40 @@ PY
 pass "widget bar (21x17) and logo (25x20) sprites match assets/imp-sprite.json; no fractional shrink"
 
 # state.json flags, mute expiry, "tell me more" cleanup (all offline)
-python3 -I - "$REPO/plugin/imp.py" <<'PY'
-import importlib.util, json, os, sys, time
+python3 -I - "$REPO/plugin/imp.py" "$REPO/bin/imp" <<'PY'
+import importlib.machinery, importlib.util, json, os, sys, time
 spec = importlib.util.spec_from_file_location("imp_service", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+loader = importlib.machinery.SourceFileLoader("imp_cli", sys.argv[2])
+cli = importlib.util.module_from_spec(importlib.util.spec_from_loader("imp_cli", loader))
+loader.exec_module(cli)
 now = 1_800_000_000
+samples = ["", "  \n", "nan", "NaN", "inf", "-inf", "Infinity", "+Inf", "garbage",
+           str(now + 3600), f"{now + 60}.5\n", str(now - 1)]
+for sample in samples:
+    service = m.parse_mute(sample, now)
+    command = cli.parse_mute(sample, now)
+    assert service == command, (
+        f"muted file {sample!r}: service {service} but imp command {command}. "
+        "Make bin/imp parse_mute follow plugin/imp.py parse_mute.")
 assert m.parse_mute("", now) == (True, 0)                       # old touch-to-mute file
 assert m.parse_mute("  \n", now) == (True, 0)
 assert m.parse_mute(str(now + 3600), now) == (True, now + 3600)
 assert m.parse_mute(f"{now + 60}.5\n", now) == (True, now + 60)
 assert m.parse_mute(str(now - 1), now) == (False, 0)             # expired
 assert m.parse_mute("nan", now) == (False, 0)
+assert m.parse_mute("inf", now) == (False, 0)
+assert m.parse_mute("-inf", now) == (False, 0)
+assert m.parse_mute("Infinity", now) == (False, 0)
 assert m.parse_mute("garbage", now) == (True, 0)
+cli.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+(cli.CACHE_DIR / "muted").write_text("inf")
+assert cli.mute_info() == (False, 0)
 
 m.OUT_DIR.mkdir(parents=True, exist_ok=True)
+m.MUTE_FILE.write_text("inf")
+assert m.mute_state() == (False, 0) and not m.MUTE_FILE.exists(), "non-finite mute file not removed"
 m.MUTE_FILE.write_text(str(int(time.time()) - 5))
 assert m.mute_state() == (False, 0) and not m.MUTE_FILE.exists(), "expired mute file not removed"
 m.MUTE_FILE.write_text("")                                      # mute set before this boot

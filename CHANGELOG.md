@@ -35,6 +35,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   from a local model. The title line is now "at your service" (was "thinking out loud");
   the earlier "inner monologue" wording is gone.
 
+### Fixed
+- The service and `imp status` read the mute file the same way. A non-finite value
+  (`inf`, `Infinity`) no longer crashes either of them; it counts as not muted, as `nan` already did.
+
 ## [0.2.1] - 2026-12-01
 
 ### Added

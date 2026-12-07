@@ -321,17 +321,21 @@ def in_quiet_hours(cfg):
 
 
 def parse_mute(text, now):
-    """Contents of the muted file -> (muted, until). Empty (or unreadable as a
-    number) means muted until unmuted, until = 0. A unix timestamp means muted
-    until then; once it has passed the result is (False, 0)."""
+    """Muted file -> (muted, until).
+
+    Empty or not a number: muted until unmuted, until 0.
+    A finite timestamp in the future: muted until then.
+    NaN, an infinity, or a time that has passed: not muted.
+    bin/imp parse_mute must return the same pairs; tests/smoke.sh compares them.
+    """
     text = (text or "").strip()
     if not text:
         return True, 0
     try:
         until = float(text)
-    except ValueError:
-        return True, 0     # not a number: treat like the old touch-to-mute file
-    if until != until or until <= now:   # NaN or expired
+    except (TypeError, ValueError):
+        return True, 0
+    if until != until or abs(until) == float("inf") or until <= now:
         return False, 0
     return True, int(until)
 
